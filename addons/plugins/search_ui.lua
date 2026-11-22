@@ -226,6 +226,14 @@ end
 ---@return boolean use_regex
 local hex_mode, update_hex_controls
 
+-- Lower case, for case insensitive matching and comparing: ulower for UTF-8
+-- if it keeps byte offsets, else ASCII only; string.ulower raises an error
+-- for text that isn't UTF-8 (a Latin-1 file, a hex view's bytes)
+local function lower(str)
+  local ok, lowered = pcall(string.ulower, str)
+  return ok and #lowered == #str and lowered or str:lower()
+end
+
 -- bytes written in hex (spaces anywhere, ?? for any byte) as a Lua pattern
 -- matching them; nil if it isn't hex
 local function hex_pattern(text)
@@ -708,7 +716,7 @@ local function find(reverse, typing)
     if line1 then
       local text = findtext:get_text()
       if opt.no_case and not opt.regex and not opt.pattern then
-        text = text:ulower()
+        text = lower(text)
       end
       if reverse or selection_matched() then
         doc:set_selection(line1, col2, line2, col1)
@@ -841,12 +849,12 @@ local function show_find(av, toggle)
     set_target(searchable(node.active_view) and node.active_view or nil)
     local doc = view_is_open(doc_view) and target_doc(doc_view)
     if doc then
-      local doc_text = doc:get_text(table.unpack({ doc:get_selection() }))
-      if not matchcase:is_checked() then doc_text = doc_text:ulower() end
+      local original_text = doc:get_text(table.unpack({ doc:get_selection() }))
+      local doc_text = original_text
+      if not matchcase:is_checked() then doc_text = lower(doc_text) end
       local current_text = findtext:get_text()
-      if not matchcase:is_checked() then current_text = current_text:ulower() end
+      if not matchcase:is_checked() then current_text = lower(current_text) end
       if doc_text and doc_text ~= "" and current_text ~= doc_text then
-        local original_text = doc:get_text(table.unpack({ doc:get_selection() }))
         find_enabled = false
         findtext:set_text(original_text)
         find_enabled = true
@@ -995,11 +1003,6 @@ function get_matcher()
     end
   else
     local plain = not use_pattern
-    -- lower-case without changing byte offsets (ulower may, for some text)
-    local function lower(str)
-      local lowered = str:ulower()
-      return #lowered == #str and lowered or str:lower()
-    end
     if no_case and plain then text = lower(text) end
     if use_pattern and not pcall(string.find, "", text) then return nil end
     matcher = function(line_text, max)
