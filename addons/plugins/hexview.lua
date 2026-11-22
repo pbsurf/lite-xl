@@ -5,7 +5,8 @@
 -- no text (doc.binary, Doc:read_file) and can't be saved, and
 -- core.get_doc_view_class gives a HexView for it wherever a doc is opened.
 -- hexview:open-as-hex shows any file's bytes. The view reads the file in
--- chunks as it draws them, so a file of any size opens at once.
+-- chunks as it draws them, so a file of any size opens at once. Rows are as
+-- many bytes as fit (a power of two).
 local core = require "core"
 local common = require "core.common"
 local command = require "core.command"
@@ -20,11 +21,13 @@ local StatusView = require "core.statusview"
 config.plugins.hexview = common.merge({
   -- how many bytes from the start of a file are checked for a NUL byte
   detect_bytes = 8000,
+  -- bytes per row: "auto" for as many as fit (8, 16 or 32), or a number
+  bytes_per_row = "auto",
 }, config.plugins.hexview)
 
-local ROW = 16          -- bytes per row
-local CHUNK = 64 * 1024 -- bytes read from the file at once (a multiple of ROW)
+local CHUNK = 64 * 1024 -- bytes read from the file at once
 local MAX_CHUNKS = 16   -- chunks kept in memory per view
+local GROUP = 8         -- bytes between the wider gaps in the hex column
 
 local HEX, ASCII = {}, {}
 for b = 0, 255 do
@@ -77,6 +80,7 @@ function HexView:new(doc)
   self.cursor = "ibeam"
   self.scrollable = true
   self.anchor, self.caret = 0, 0 -- byte offsets from 0; the selection is both and all between
+  self.row_bytes = 16 -- set from the width as the view updates
   self:read_file()
 end
 
@@ -89,9 +93,7 @@ function HexView:read_file()
   self.caret = math.min(self.caret, math.max(0, self.file_size - 1))
 end
 
--- the bytes of a row (rows from 0), at most ROW
-function HexView:get_row(row)
-  local index = (row * ROW) // CHUNK
+function HexView:get_chunk(index)
   local chunk = self.chunks[index]
   if not chunk then
     if self.nchunks >= MAX_CHUNKS then self.chunks, self.nchunks = {}, 0 end
@@ -104,23 +106,27 @@ function HexView:get_row(row)
     end
     self.chunks[index], self.nchunks = chunk, self.nchunks + 1
   end
-  local start = row * ROW - index * CHUNK + 1
-  return chunk:sub(start, start + ROW - 1)
+  return chunk
+end
+
+-- the bytes from offset `from` to `to` (both included, from 0)
+function HexView:get_bytes(from, to)
+  to = math.min(to, self.file_size - 1)
+  local parts = {}
+  for index = from // CHUNK, to // CHUNK do
+    local base = index * CHUNK
+    parts[#parts + 1] = self:get_chunk(index):sub(math.max(from, base) - base + 1, math.min(to, base + CHUNK - 1) - base + 1)
+  end
+  return table.concat(parts)
+end
+
+-- the bytes of a row (rows from 0)
+function HexView:get_row(row)
+  return self:get_bytes(row * self.row_bytes, row * self.row_bytes + self.row_bytes - 1)
 end
 
 function HexView:get_byte(offset)
-  return self:get_row(offset // ROW):byte(offset % ROW + 1)
-end
-
-function HexView:get_bytes(from, to)
-  local parts = {}
-  for row = from // ROW, to // ROW do
-    local s = self:get_row(row)
-    local first = row == from // ROW and from % ROW + 1 or 1
-    local last = row == to // ROW and to % ROW + 1 or ROW
-    parts[#parts + 1] = s:sub(first, last)
-  end
-  return table.concat(parts)
+  return self:get_chunk(offset // CHUNK):byte(offset % CHUNK + 1)
 end
 
 function HexView:get_selection()
@@ -138,8 +144,6 @@ function HexView:get_tab_tooltip_info()
   return { self.doc.binary and "binary" or "hex view", common.format_size(self.file_size), "read-only" }
 end
 
--- rootview scrolls a doc's new view to its selection
-function HexView:scroll_to_line() end
 
 
 ---------------------------------------------------------------------- layout
@@ -150,24 +154,41 @@ function HexView:get_line_height()
   return math.floor(self:get_font():get_height() * config.line_height)
 end
 
+-- x of byte i of a row (from 0) in the hex column, from its left, in
+-- characters: two digits and a space each, and a space more between groups
+local function hex_col(i)
+  return i * 3 + i // GROUP
+end
+
 -- x of the offset column, the hex column and the ASCII column from the left of
--- the content, and a character's width
-function HexView:get_columns()
+-- the content, a character's width, and the offsets' digits; for n bytes a
+-- row (default the view's)
+function HexView:get_columns(n)
+  n = n or self.row_bytes
   local cw = self:get_font():get_width("0")
   local digits = math.max(8, #string.format("%X", math.max(0, self.file_size - 1)))
   local x_offset = style.padding.x
   local x_hex = x_offset + (digits + 2) * cw
-  local x_ascii = x_hex + (ROW * 3 + 1) * cw
+  local x_ascii = x_hex + (hex_col(n) + 1) * cw
   return x_offset, x_hex, x_ascii, cw, digits
 end
 
--- x of byte i of a row (from 0) in the hex column, from its left
-local function hex_x(i, cw)
-  return (i * 3 + (i >= ROW / 2 and 1 or 0)) * cw
+-- the bytes per row that fit the view's width, from 8 to 32 (powers of two:
+-- offsets stay round), or as configured
+function HexView:fit_row_bytes()
+  local fixed = tonumber(config.plugins.hexview.bytes_per_row)
+  if fixed then return math.max(1, math.floor(fixed)) end
+  local n = 32
+  while n > 8 do
+    local _, _, x_ascii, cw = self:get_columns(n)
+    if x_ascii + (n + 1) * cw + style.padding.x <= self.size.x then break end
+    n = n // 2
+  end
+  return n
 end
 
 function HexView:get_row_count()
-  return (self.file_size + ROW - 1) // ROW
+  return (self.file_size + self.row_bytes - 1) // self.row_bytes
 end
 
 function HexView:get_scrollable_size()
@@ -176,7 +197,7 @@ end
 
 function HexView:get_h_scrollable_size()
   local _, _, x_ascii, cw = self:get_columns()
-  return x_ascii + ROW * cw + style.padding.x
+  return x_ascii + self.row_bytes * cw + style.padding.x
 end
 
 -- the byte at a point on the screen (nearest in its row)
@@ -185,21 +206,22 @@ function HexView:offset_at(x, y)
   local _, x_hex, x_ascii, cw = self:get_columns()
   local row = common.clamp(math.floor((y - oy - style.padding.y) / self:get_line_height()),
     0, math.max(0, self:get_row_count() - 1))
-  local i
+  local n, i = self.row_bytes, nil
   x = x - ox
   if x >= x_ascii - cw then
     i = math.floor((x - x_ascii) / cw)
   else
     local col = math.floor((x - x_hex) / cw)
-    i = col > ROW / 2 * 3 and (col - 1) // 3 or col // 3
+    local group_cols = hex_col(GROUP)
+    i = col // group_cols * GROUP + math.min(GROUP - 1, col % group_cols // 3)
   end
-  i = common.clamp(i, 0, ROW - 1)
-  return common.clamp(row * ROW + i, 0, math.max(0, self.file_size - 1))
+  i = common.clamp(i, 0, n - 1)
+  return common.clamp(row * n + i, 0, math.max(0, self.file_size - 1))
 end
 
 function HexView:scroll_to_offset(offset)
   local lh = self:get_line_height()
-  local y = style.padding.y + (offset // ROW) * lh
+  local y = style.padding.y + (offset // self.row_bytes) * lh
   if y - style.padding.y < self.scroll.to.y then
     self.scroll.to.y = y - style.padding.y
   elseif y + lh + style.padding.y > self.scroll.to.y + self.size.y then
@@ -223,8 +245,8 @@ function HexView:on_mouse_pressed(button, x, y, clicks)
   local offset = self:offset_at(x, y)
   if clicks >= 2 then
     -- a double click selects the row
-    self.anchor = offset - offset % ROW
-    self.caret = math.min(self.anchor + ROW - 1, self.file_size - 1)
+    self.anchor = offset - offset % self.row_bytes
+    self.caret = math.min(self.anchor + self.row_bytes - 1, self.file_size - 1)
   else
     self:set_caret(offset, keymap.modkeys["shift"])
   end
@@ -245,6 +267,17 @@ end
 
 function HexView:update()
   if self.doc.file_version ~= self.file_version then self:read_file() end
+  -- a new width: the byte at the top stays there
+  local n = self:fit_row_bytes()
+  if n ~= self.row_bytes then
+    local lh = self:get_line_height()
+    local function top_byte(y) return (y - style.padding.y) / lh * self.row_bytes end
+    local top, top_to = top_byte(self.scroll.y), top_byte(self.scroll.to.y)
+    self.row_bytes = n
+    self.scroll.y = math.floor(top / n) * lh + style.padding.y
+    self.scroll.to.y = math.floor(top_to / n) * lh + style.padding.y
+    if self.scroll.y < style.padding.y then self.scroll.y, self.scroll.to.y = 0, 0 end
+  end
   HexView.super.update(self)
 end
 
@@ -263,29 +296,32 @@ function HexView:draw()
   local first = math.max(0, math.floor((self.scroll.y - style.padding.y) / lh))
   local last = math.min(rows - 1, math.floor((self.scroll.y + self.size.y - style.padding.y) / lh))
   local sel1, sel2 = self:get_selection()
-  local caret_row = self.caret // ROW
+  local n = self.row_bytes
+  local caret_row = self.caret // n
 
   core.push_clip_rect(self.position.x, self.position.y, self.size.x, self.size.y)
   for row = first, last do
     local y = oy + style.padding.y + row * lh
     local bytes = self:get_row(row)
-    local row_start = row * ROW
+    local row_start = row * n
     if row == caret_row then
       renderer.draw_rect(self.position.x, y, self.size.x, lh, style.line_highlight)
     end
-    -- the selection, in both columns
-    local s, e = math.max(sel1, row_start), math.min(sel2, row_start + #bytes - 1)
-    if s <= e and self.file_size > 0 then
+    -- a range of bytes (from 0, both included) marked in both columns
+    local function mark(s, e, color)
+      s, e = math.max(s, row_start), math.min(e, row_start + #bytes - 1)
+      if s > e then return end
       local i1, i2 = s - row_start, e - row_start
-      renderer.draw_rect(ox + x_hex + hex_x(i1, cw), y, hex_x(i2, cw) - hex_x(i1, cw) + 2 * cw, lh, style.selection)
-      renderer.draw_rect(ox + x_ascii + i1 * cw, y, (i2 - i1 + 1) * cw, lh, style.selection)
+      renderer.draw_rect(ox + x_hex + hex_col(i1) * cw, y, (hex_col(i2) - hex_col(i1) + 2) * cw, lh, color)
+      renderer.draw_rect(ox + x_ascii + i1 * cw, y, (i2 - i1 + 1) * cw, lh, color)
     end
+    if self.file_size > 0 then mark(sel1, sel2, style.selection) end
     renderer.draw_text(font, string.format(offset_format, row_start), ox + x_offset, y + ty,
       row == caret_row and style.line_number2 or style.line_number)
     for i = 1, #bytes do
       local b = bytes:byte(i)
       local color = b == 0 and style.dim or style.text
-      renderer.draw_text(font, HEX[b], ox + x_hex + hex_x(i - 1, cw), y + ty, color)
+      renderer.draw_text(font, HEX[b], ox + x_hex + hex_col(i - 1) * cw, y + ty, color)
       renderer.draw_text(font, ASCII[b], ox + x_ascii + (i - 1) * cw, y + ty,
         ASCII[b] == "." and b ~= 0x2e and style.dim or style.text)
     end
@@ -293,13 +329,17 @@ function HexView:draw()
     if row == caret_row and self.file_size > 0 then
       local i = self.caret - row_start
       local w = style.caret_width
-      renderer.draw_rect(ox + x_hex + hex_x(i, cw), y, w, lh, style.caret)
+      renderer.draw_rect(ox + x_hex + hex_col(i) * cw, y, w, lh, style.caret)
       renderer.draw_rect(ox + x_ascii + i * cw, y, w, lh, style.caret)
     end
   end
   core.pop_clip_rect()
   self:draw_scrollbar()
 end
+
+
+-- rootview scrolls a doc's new view to its selection
+function HexView:scroll_to_line() end
 
 
 -------------------------------------------------------------- workspace, hook
@@ -334,17 +374,17 @@ local function extend(f)
   return function(hv) hv:set_caret(f(hv), true) end
 end
 local function page(hv)
-  return math.max(1, math.floor(hv.size.y / hv:get_line_height()) - 1) * ROW
+  return math.max(1, math.floor(hv.size.y / hv:get_line_height()) - 1) * hv.row_bytes
 end
 local motions = {
   ["previous-byte"] = function(hv) return hv.caret - 1 end,
   ["next-byte"] = function(hv) return hv.caret + 1 end,
-  ["previous-row"] = function(hv) return hv.caret - ROW end,
-  ["next-row"] = function(hv) return hv.caret + ROW end,
+  ["previous-row"] = function(hv) return hv.caret - hv.row_bytes end,
+  ["next-row"] = function(hv) return hv.caret + hv.row_bytes end,
   ["previous-page"] = function(hv) return hv.caret - page(hv) end,
   ["next-page"] = function(hv) return hv.caret + page(hv) end,
-  ["start-of-row"] = function(hv) return hv.caret - hv.caret % ROW end,
-  ["end-of-row"] = function(hv) return hv.caret - hv.caret % ROW + ROW - 1 end,
+  ["start-of-row"] = function(hv) return hv.caret - hv.caret % hv.row_bytes end,
+  ["end-of-row"] = function(hv) return hv.caret - hv.caret % hv.row_bytes + hv.row_bytes - 1 end,
   ["start-of-file"] = function() return 0 end,
   ["end-of-file"] = function(hv) return hv.file_size - 1 end,
 }
