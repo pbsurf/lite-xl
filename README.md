@@ -132,6 +132,8 @@ upstream's `release/v2.1.x`. Additions to the editor:
   `View:is_transient` (views the workspace doesn't restore),
   facts in tooltips (`TreeView:get_item_info`, `RootView:get_tab_tooltip_info`),
   multi-line status bar tooltips,
+  `core.get_doc_view_class` (the view a doc opens in) and `Doc:read_file`
+  (how a doc reads its file),
   `system.open_url` (opens a URL with the system's default handler), context
   menu items built when the menu opens (`ContextMenu:register` with a function), and
   results lists' keyboard stepping and peeking for any view (`core.resultslist`,
@@ -165,6 +167,11 @@ another repository's version, uninstalls removing dependents under `--assume-yes
   Each part drops down its siblings, filtered by typing: files to open (directories
   as submenus), symbols to jump to (members as submenus). ctrl+shift+. opens the
   last part's from the keyboard.
+* **hexview:** binary files (a NUL in their first 8000 bytes) open in a
+  read-only hex view: offsets, hex and ASCII columns, a byte caret and selection
+  (keys and mouse), ctrl+c copying the selection as hex, ctrl+g going to an
+  offset, and the value at the caret in the status bar's tooltip. Such files
+  can't be saved. `hexview:open-as-hex` shows any file's bytes.
 * **highlight_selection:** marks the other occurrences of the selected text (whole
   words only when a whole word is selected), in `style.selection_match`.
 * **paste_indent:** pasting several lines re-indents them as a block to where they

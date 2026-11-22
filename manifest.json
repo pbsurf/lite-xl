@@ -49,6 +49,13 @@
       "path": "addons/plugins/language_yaml.lua"
     },
     {
+      "id": "hexview",
+      "description": "Binary files open in a read-only hex view; hexview:open-as-hex for any file.",
+      "version": "0.1",
+      "mod_version": "3",
+      "path": "addons/plugins/hexview.lua"
+    },
+    {
       "id": "tab_switcher",
       "description": "Switch tabs from a list; show_list option to switch without it.",
       "version": "0.3",
