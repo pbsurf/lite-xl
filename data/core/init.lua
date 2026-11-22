@@ -164,7 +164,8 @@ function core.reopen_file(abs_filename)
     end
   end
   if not node or node.locked then node, idx = core.root_view:get_active_node_default(), nil end
-  local view = DocView(core.open_doc(abs_filename))
+  local doc = core.open_doc(abs_filename)
+  local view = core.get_doc_view_class(doc)(doc)
   if tab then
     view.tab_token = tab.token
     tab_views[tab.token] = view
@@ -1741,6 +1742,15 @@ function core.normalize_to_project_dir(filename)
     filename = common.relative_path(core.project_dir, filename)
   end
   return filename
+end
+
+
+---The view class to open a doc in: DocView, unless an add-on gives another for
+---some docs (hexview: binary files).
+---@param doc core.doc
+---@return core.view
+function core.get_doc_view_class(doc)
+  return DocView
 end
 
 

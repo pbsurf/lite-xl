@@ -110,7 +110,7 @@ local function load_view(t)
       -- we have a filename, try to read the file
       local ok, doc = pcall(core.open_doc, t.filename)
       if ok then
-        dv = DocView(doc)
+        dv = core.get_doc_view_class(doc)(doc)
       end
     end
     if dv and dv.doc then

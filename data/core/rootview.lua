@@ -238,7 +238,7 @@ function RootView:open_doc(doc, opts)
       return view
     end
   end
-  local view = DocView(doc)
+  local view = core.get_doc_view_class(doc)(doc)
   local old = preview and reusable.current(node)
   -- marked before it's added, which makes it active: a preview's file isn't
   -- recent (core.set_active_view skips transient views) until it's kept

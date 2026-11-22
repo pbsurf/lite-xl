@@ -74,7 +74,13 @@ end
 -- Every line in `doc.lines` ends with "\n", but the last line's isn't in the
 -- file: a file ending with a newline loads with an empty line after that
 -- newline, where the cursor can go, and one without ends with its last text.
-local function read_lines(filename)
+---Reads a file as the doc's lines (each ending in "\n") and whether its line
+---endings are CRLF; for Doc:load and Doc:reload. Add-ons may read some files
+---differently (hexview: binary files as no text).
+---@param filename string
+---@return string[] lines
+---@return boolean crlf
+function Doc:read_file(filename)
   local fp = assert( io.open(filename, "rb") )
   local text = fp:read("a")
   fp:close()
@@ -91,7 +97,7 @@ end
 
 
 function Doc:load(filename)
-  local lines, crlf = read_lines(filename)
+  local lines, crlf = self:read_file(filename)
   self:reset()
   self.lines, self.crlf = lines, crlf
   for i = 1, #lines do self.highlighter.lines[i] = false end
@@ -105,7 +111,7 @@ end
 -- two have in common at the start and end are replaced.
 function Doc:reload()
   if not self.filename then return end
-  local lines, crlf = read_lines(self.filename)
+  local lines, crlf = self:read_file(self.filename)
   self.crlf = crlf
 
   local old = self.lines
