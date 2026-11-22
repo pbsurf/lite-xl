@@ -14,11 +14,65 @@ function common.is_utf8_cont(s, offset)
 end
 
 
----Returns an iterator that yields a UTF-8 character on each iteration.
+local byte, sub = string.byte, string.sub
+
+local function is_cont(b) return b and b >= 0x80 and b < 0xc0 end
+
+---Returns the length in bytes of the character starting at byte i.
+---
+---A character is an ASCII byte, or a lead byte (0xC2-0xF4) followed by as many
+---continuation bytes as it announces; any other byte, as in text that isn't
+---UTF-8, is a character of its own. The renderer splits text the same way
+---(utf8_to_codepoint in src/renderer.c), drawing those bytes as U+FFFD, so
+---widths of single characters add up to the width of the text.
+---@param text string
+---@param i integer
+---@return integer
+function common.utf8_char_len(text, i)
+  local b = byte(text, i)
+  if not b or b < 0xc2 or b > 0xf4 then return 1 end
+  local n = b < 0xe0 and 1 or b < 0xf0 and 2 or 3
+  local b1, b2, b3 = byte(text, i + 1, i + n)
+  if not is_cont(b1) or n > 1 and not is_cont(b2) or n > 2 and not is_cont(b3) then
+    return 1
+  end
+  return n + 1
+end
+local utf8_char_len = common.utf8_char_len
+
+
+---Returns the start of the character that contains byte i
+---(characters as common.utf8_char_len splits text).
+---@param text string
+---@param i integer
+---@return integer
+function common.utf8_char_start(text, i)
+  for j = i, math.max(1, i - 3), -1 do
+    if not is_cont(byte(text, j)) then
+      return j + utf8_char_len(text, j) > i and j or i
+    end
+  end
+  return i
+end
+
+
+---Returns an iterator that yields a UTF-8 character on each iteration
+---(characters as common.utf8_char_len splits text: in text that isn't UTF-8,
+---each invalid byte is one).
 ---@param text string
 ---@return fun(): string
 function common.utf8_chars(text)
-  return text:gmatch("[\0-\x7f\xc2-\xf4][\x80-\xbf]*")
+  -- valid UTF-8 (utf8.len rejects overlong forms, surrogates and values
+  -- above U+10FFFF): the pattern splits it the same way, and faster
+  if utf8.len(text) then return text:gmatch("[\0-\x7f\xc2-\xf4][\x80-\xbf]*") end
+  local i = 1
+  return function()
+    if i > #text then return end
+    local n = utf8_char_len(text, i)
+    local char = sub(text, i, i + n - 1)
+    i = i + n
+    return char
+  end
 end
 
 

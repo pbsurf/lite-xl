@@ -12,19 +12,20 @@ local function is_non_word(char)
 end
 
 
+-- characters as common.utf8_char_len splits text, as they're drawn: also in
+-- text that isn't UTF-8, where each invalid byte is one
 function translate.previous_char(doc, line, col)
-  repeat
-    line, col = doc:position_offset(line, col, -1)
-  until not common.is_utf8_cont(doc:get_char(line, col))
-  return line, col
+  line, col = doc:sanitize_position(line, col)
+  if col == 1 then return doc:position_offset(line, col, -1) end
+  return line, common.utf8_char_start(doc.lines[line], col - 1)
 end
 
 
 function translate.next_char(doc, line, col)
-  repeat
-    line, col = doc:position_offset(line, col, 1)
-  until not common.is_utf8_cont(doc:get_char(line, col))
-  return line, col
+  line, col = doc:sanitize_position(line, col)
+  local text = doc.lines[line]
+  if col >= #text then return doc:position_offset(line, col, 1) end
+  return line, col + common.utf8_char_len(text, col)
 end
 
 

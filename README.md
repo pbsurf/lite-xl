@@ -113,6 +113,9 @@ upstream's `release/v2.1.x`. Additions to the editor:
   empty last line, where the cursor can go, and files are saved byte for byte.
   Saving adds a missing final newline unless `config.insert_final_newline` is
   false.
+* **Text that isn't UTF-8** (Latin-1, binary): each invalid byte is one
+  character, drawn as U+FFFD, and the caret, selections and clicks line up with
+  what's drawn; highlighting and regex search work on such lines.
 * **Errors don't end the editor:** an error while updating or drawing (an
   add-on's hook, typically) is logged once, naming the add-on, rather than
   exiting; unsaved files are backed up as `<file>~` (`<file>.~N~` if that

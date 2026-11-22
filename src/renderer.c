@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <stddef.h>
 #include <assert.h>
 #include <math.h>
 #include <ft2build.h>
@@ -140,21 +141,30 @@ void update_font_scale(RenWindow *window_renderer, RenFont **fonts) {
 }
 #endif
 
+// Decodes the character at p, never reading at or past endp. A character is an
+// ASCII byte, or a lead byte (0xC2-0xF4) followed by as many continuation bytes
+// as it announces; any other byte is a character of its own, U+FFFD. Overlong
+// forms, surrogates and values above U+10FFFF are one character, also U+FFFD.
+// common.utf8_char_len (data/core/common.lua) splits text the same way, so
+// widths measured per character there add up to what's drawn here.
 static const char* utf8_to_codepoint(const char *p, const char *endp, unsigned *dst) {
-  const unsigned char *up = (unsigned char*)p;
-  unsigned res, n;
-  switch (*p & 0xf0) {
-    case 0xf0 :  res = *up & 0x07;  n = 3;  break;
-    case 0xe0 :  res = *up & 0x0f;  n = 2;  break;
-    case 0xd0 :
-    case 0xc0 :  res = *up & 0x1f;  n = 1;  break;
-    default   :  res = *up;         n = 0;  break;
+  static const unsigned min_value[] = { 0, 0x80, 0x800, 0x10000 };
+  const unsigned char *up = (const unsigned char*)p;
+  unsigned c = *up, res, n;
+  if (c < 0x80) { *dst = c; return p + 1; }
+  if (c >= 0xc2 && c <= 0xdf)      { res = c & 0x1f; n = 1; }
+  else if (c >= 0xe0 && c <= 0xef) { res = c & 0x0f; n = 2; }
+  else if (c >= 0xf0 && c <= 0xf4) { res = c & 0x07; n = 3; }
+  else { *dst = 0xFFFD; return p + 1; }
+  if (endp - p <= (ptrdiff_t)n) { *dst = 0xFFFD; return p + 1; }
+  for (unsigned i = 1; i <= n; i++) {
+    if ((up[i] & 0xc0) != 0x80) { *dst = 0xFFFD; return p + 1; }
+    res = (res << 6) | (up[i] & 0x3f);
   }
-  while (up < (const unsigned char *)endp && n--) {
-    res = (res << 6) | (*(++up) & 0x3f);
-  }
+  if (res < min_value[n] || (res >= 0xd800 && res <= 0xdfff) || res > 0x10ffff)
+    res = 0xFFFD;
   *dst = res;
-  return (const char*)up + 1;
+  return p + n + 1;
 }
 
 unsigned ren_utf8_codepoint(const char *text, size_t len) {
