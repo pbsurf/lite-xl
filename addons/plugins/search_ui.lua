@@ -69,8 +69,9 @@ config.plugins.search_ui = common.merge({
 -- The view searched: a DocView, or another view providing get_search_doc(),
 -- returning a doc-like object with read_only set (lines, get_selection,
 -- set_selection, get_text, sanitize_position, optionally search_backward: next
--- and previous swapped), and scroll_to_line(line) (a terminal). Kept in step
--- with the pane's node's active view (sync_target).
+-- and previous swapped), and scroll_to_line(line) (a terminal, hexview). A view
+-- with hex_search set offers the Hex option: bytes written in hex, searched as
+-- a Lua pattern. Kept in step with the pane's node's active view (sync_target).
 ---@type core.docview?
 local doc_view = nil
 
@@ -176,6 +177,11 @@ replaceinselection:set_position(10, regexcheck:get_bottom() + 10)
 replaceinselection:set_tooltip("Perform replace only on selected text")
 
 ---@type widget.checkbox
+local hexcheck = CheckBox(widget, "Hex")
+hexcheck:set_tooltip("Search for bytes written in hex: 89 50 4E 47 (?? for any byte)")
+hexcheck:hide()
+
+---@type widget.checkbox
 local highlightall = CheckBox(widget, "Highlight All")
 highlightall:set_position(10, replaceinselection:get_bottom() + 10)
 highlightall:set_tooltip("Mark every match in the file")
@@ -218,8 +224,33 @@ end
 ---@return string text
 ---@return boolean use_pattern
 ---@return boolean use_regex
+local hex_mode, update_hex_controls
+
+-- bytes written in hex (spaces anywhere, ?? for any byte) as a Lua pattern
+-- matching them; nil if it isn't hex
+local function hex_pattern(text)
+  text = text:gsub("%s", "")
+  if text == "" or #text % 2 == 1 or text:find("[^%x?]") then return nil end
+  local parts = {}
+  for pair in text:gmatch("..") do
+    if pair == "??" then
+      parts[#parts + 1] = "."
+    elseif pair:find("?", 1, true) then
+      return nil
+    else
+      local c = string.char(tonumber(pair, 16))
+      parts[#parts + 1] = c:find("%w") and c or "%" .. c
+    end
+  end
+  return table.concat(parts)
+end
+
 local function search_query()
   local text = findtext:get_text()
+  if hex_mode() then
+    -- an invalid one finds nothing (as an empty search)
+    return hex_pattern(text) or "", true, false
+  end
   local use_pattern, use_regex = patterncheck:is_checked(), regexcheck:is_checked()
   if wholeword:is_checked() and text ~= "" then
     if not use_regex then text = escape_regex(text) end
@@ -365,6 +396,11 @@ local replace_shown = false
 -- whether the row is shown now
 local row_was_shown = false
 
+-- whether the Hex option is offered (by the searched view) and on
+function hex_mode()
+  return hexcheck.visible and hexcheck:is_checked()
+end
+
 local function can_replace()
   return not (doc_view and (doc_view.get_search_doc or doc_view.doc.read_only))
 end
@@ -435,10 +471,23 @@ local function set_replace_shown(shown)
   update_replace_controls()
 end
 
+-- Hex is offered for views of bytes (hex_search); while it's on, the options
+-- for text are hidden
+function update_hex_controls()
+  local offered = scope:get_selected() == 1 and doc_view ~= nil and doc_view.hex_search == true
+  set_shown(hexcheck, offered)
+  local text_options = not hex_mode()
+  set_shown(matchcase, text_options)
+  set_shown(wholeword, text_options)
+  set_shown(patterncheck, text_options and scope:get_selected() == 1)
+  set_shown(regexcheck, text_options)
+end
+
 -- the view searched, with the replace controls it allows
 local function set_target(view)
   doc_view = view
   update_replace_controls()
+  update_hex_controls()
 end
 
 ---The target follows the active tab of the pane's node (a tab switched to,
@@ -511,6 +560,7 @@ local function toggle_scope(idx, not_set)
     highlightall:show()
     findproject:hide()
     filepicker:hide()
+    update_hex_controls()
 
     if view_is_open(doc_view) and findtext:get_text() ~= "" then
       Results:find(findtext:get_text(), target_doc(doc_view))
@@ -528,6 +578,7 @@ local function toggle_scope(idx, not_set)
     highlightall:hide()
     findproject:show()
     filepicker:show()
+    update_hex_controls()
 
     Results:clear()
   end
@@ -865,6 +916,12 @@ function regexcheck:on_checked(checked)
   Results:clear()
 end
 
+function hexcheck:on_checked(checked)
+  update_hex_controls()
+  Results:clear()
+  if findtext:get_text() ~= "" then find(false, true) end
+end
+
 function scope:on_selected(idx)
   toggle_scope(idx, true)
   if not view_is_open(doc_view) and idx == 1 then
@@ -1059,19 +1116,17 @@ local function update_right_positioning(self)
     line_options:set_position(0, findproject:get_bottom() + 10)
   end
 
-  matchcase:set_position(10, line_options:get_bottom() + 10)
-  wholeword:set_position(10, matchcase:get_bottom() + 10)
-  if scope:get_selected() == 1 then
-    patterncheck:set_position(10, wholeword:get_bottom() + 10)
-    regexcheck:set_position(10, patterncheck:get_bottom() + 10)
-    replaceinselection:set_position(10, regexcheck:get_bottom() + 10)
-    highlightall:set_position(10,
-      (row_shown() and replaceinselection or regexcheck):get_bottom() + 10)
-    scope:set_position(10, highlightall:get_bottom() + 10)
-  else
-    regexcheck:set_position(10, wholeword:get_bottom() + 10)
-    scope:set_position(10, regexcheck:get_bottom() + 10)
+  -- top to bottom, skipping options not shown
+  local y = line_options:get_bottom() + 10
+  for _, w in ipairs({ matchcase, wholeword, patterncheck, regexcheck,
+    replaceinselection, hexcheck, highlightall })
+  do
+    if w.visible then
+      w:set_position(10, y)
+      y = w:get_bottom() + 10
+    end
   end
+  scope:set_position(10, y)
 
   scope:set_size(self.size.x - 20)
   if scope:get_selected() == 1 then
@@ -1111,11 +1166,13 @@ local function update_bottom_positioning(self)
     status:set_position(10, 10)
     replaceinselection:set_position(options_right - replaceinselection:get_width(), 10)
     local right = row_shown() and replaceinselection:get_position().x - 10 or options_right
-    regexcheck:set_position(right - regexcheck:get_width(), 10)
-    patterncheck:set_position(regexcheck:get_position().x - 10  - patterncheck:get_width(), 10)
-    wholeword:set_position(patterncheck:get_position().x - 10 - wholeword:get_width(), 10)
-    matchcase:set_position(wholeword:get_position().x - 10 - matchcase:get_width(), 10)
-    highlightall:set_position(matchcase:get_position().x - 10 - highlightall:get_width(), 10)
+    -- right to left, skipping options not shown
+    for _, w in ipairs({ hexcheck, regexcheck, patterncheck, wholeword, matchcase, highlightall }) do
+      if w.visible then
+        w:set_position(right - w:get_width(), 10)
+        right = w:get_position().x - 10
+      end
+    end
     line:set_position(0, status:get_bottom() + 10)
   else
     label:show()

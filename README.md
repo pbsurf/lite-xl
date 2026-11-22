@@ -170,8 +170,10 @@ another repository's version, uninstalls removing dependents under `--assume-yes
 * **hexview:** binary files (a NUL in their first 8000 bytes) open in a
   read-only hex view: offsets, hex and ASCII columns, a byte caret and selection
   (keys and mouse), ctrl+c copying the selection as hex, ctrl+g going to an
-  offset, and the value at the caret in the status bar's tooltip. Such files
-  can't be saved. `hexview:open-as-hex` shows any file's bytes.
+  offset, and the value at the caret in the status bar's tooltip. Rows are as
+  many bytes as fit (8, 16 or 32). search_ui searches it as text or, with its
+  Hex option, as bytes (`89 50 ?? 47`). Such files can't be saved, and project
+  search skips them. `hexview:open-as-hex` shows any file's bytes.
 * **highlight_selection:** marks the other occurrences of the selected text (whole
   words only when a whole word is selected), in `style.selection_match`.
 * **paste_indent:** pasting several lines re-indents them as a block to where they

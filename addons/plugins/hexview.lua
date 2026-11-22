@@ -6,7 +6,8 @@
 -- core.get_doc_view_class gives a HexView for it wherever a doc is opened.
 -- hexview:open-as-hex shows any file's bytes. The view reads the file in
 -- chunks as it draws them, so a file of any size opens at once. Rows are as
--- many bytes as fit (a power of two).
+-- many bytes as fit (a power of two), and search_ui searches the bytes, as
+-- text or as hex (get_search_doc).
 local core = require "core"
 local common = require "core.common"
 local command = require "core.command"
@@ -23,6 +24,8 @@ config.plugins.hexview = common.merge({
   detect_bytes = 8000,
   -- bytes per row: "auto" for as many as fit (8, 16 or 32), or a number
   bytes_per_row = "auto",
+  -- files up to this size can be searched (search_ui reads them whole)
+  search_max_size = 64 * 1024 * 1024,
 }, config.plugins.hexview)
 
 local CHUNK = 64 * 1024 -- bytes read from the file at once
@@ -70,6 +73,7 @@ end
 ---@class plugins.hexview : core.view
 local HexView = View:extend()
 HexView.context = "session"
+HexView.hex_search = true -- for search_ui
 
 function HexView:__tostring() return "HexView" end
 
@@ -88,6 +92,7 @@ function HexView:read_file()
   local info = self.doc.abs_filename and system.get_file_info(self.doc.abs_filename)
   self.file_size = info and info.size or 0
   self.chunks, self.nchunks = {}, 0
+  self.search_doc = nil
   self.file_version = self.doc.file_version
   self.anchor = math.min(self.anchor, math.max(0, self.file_size - 1))
   self.caret = math.min(self.caret, math.max(0, self.file_size - 1))
@@ -298,6 +303,7 @@ function HexView:draw()
   local sel1, sel2 = self:get_selection()
   local n = self.row_bytes
   local caret_row = self.caret // n
+  local matches = self:get_search_matches(first * n, (last + 1) * n - 1)
 
   core.push_clip_rect(self.position.x, self.position.y, self.size.x, self.size.y)
   for row = first, last do
@@ -314,6 +320,9 @@ function HexView:draw()
       local i1, i2 = s - row_start, e - row_start
       renderer.draw_rect(ox + x_hex + hex_col(i1) * cw, y, (hex_col(i2) - hex_col(i1) + 2) * cw, lh, color)
       renderer.draw_rect(ox + x_ascii + i1 * cw, y, (i2 - i1 + 1) * cw, lh, color)
+    end
+    if matches then
+      for _, m in ipairs(matches) do mark(m[1], m[2], matches.color) end
     end
     if self.file_size > 0 then mark(sel1, sel2, style.selection) end
     renderer.draw_text(font, string.format(offset_format, row_start), ox + x_offset, y + ty,
@@ -338,8 +347,91 @@ function HexView:draw()
 end
 
 
--- rootview scrolls a doc's new view to its selection
+---------------------------------------------------------------------- search
+
+-- For search_ui: the file as a doc of one line, its bytes and a "\n" (which
+-- core.doc.search needs after a match at the end), so matches may span rows;
+-- columns are offsets + 1. Read only; the view offers search_ui's Hex option
+-- (hex_search).
+-- The selection is the view's: a search's (set_selection) as it was set while
+-- the view's is unchanged, since a range of bytes (both ends included) has
+-- no empty selection, which the start of a search needs.
+local SearchDoc = {}
+SearchDoc.__index = SearchDoc
+SearchDoc.read_only = true
+
+function SearchDoc:sanitize_position(line, col)
+  return 1, common.clamp(col, 1, #self.lines[1])
+end
+
+function SearchDoc:get_text(_, col1, _, col2)
+  if col1 > col2 then col1, col2 = col2, col1 end
+  return self.lines[1]:sub(col1, col2 - 1)
+end
+
+function SearchDoc:get_selection()
+  local hv, set = self.view, self.set
+  if set and set.anchor == hv.anchor and set.caret == hv.caret then
+    return 1, set[1], 1, set[2]
+  end
+  if hv.anchor == hv.caret then return 1, hv.caret + 1, 1, hv.caret + 1 end
+  if hv.caret > hv.anchor then return 1, hv.caret + 2, 1, hv.anchor + 1 end
+  return 1, hv.caret + 1, 1, hv.anchor + 2
+end
+
+-- col1: the caret, col2 (exclusive at whichever end) the anchor
+function SearchDoc:set_selection(_, col1, _, col2)
+  local hv = self.view
+  col2 = col2 or col1
+  if col1 == col2 then
+    hv.anchor, hv.caret = col1 - 1, col1 - 1
+  elseif col1 > col2 then
+    hv.anchor, hv.caret = col2 - 1, col1 - 2
+  else
+    hv.anchor, hv.caret = col2 - 2, col1 - 1
+  end
+  local max = math.max(0, hv.file_size - 1)
+  hv.anchor, hv.caret = common.clamp(hv.anchor, 0, max), common.clamp(hv.caret, 0, max)
+  self.set = { col1, col2, anchor = hv.anchor, caret = hv.caret }
+  hv:scroll_to_offset(hv.caret)
+  core.redraw = true
+end
+
+function HexView:get_search_doc()
+  if not self.search_doc then
+    local text = ""
+    if self.file_size > config.plugins.hexview.search_max_size then
+      core.warn("%s is too large to search (over %s)", self:get_name(),
+        common.format_size(config.plugins.hexview.search_max_size))
+    else
+      local fp = io.open(self.doc.abs_filename, "rb")
+      if fp then text = fp:read("a") or "" fp:close() end
+    end
+    self.search_doc = setmetatable({ view = self, lines = { text .. "\n" } }, SearchDoc)
+  end
+  return self.search_doc
+end
+
+-- search_ui moves to a match by its selection, which scrolls already
 function HexView:scroll_to_line() end
+
+-- search_ui's matches (Highlight All) among the bytes from offset `from` to
+-- `to`, as { s, e } (from 0, both included), and their color in .color
+function HexView:get_search_matches(from, to)
+  local search_ui = package.loaded["plugins.search_ui"]
+  if not (search_ui and search_ui.highlight_matcher) or self.file_size == 0 then return end
+  local match, color = search_ui.highlight_matcher(self)
+  if not match then return end
+  -- with bytes around them, for matches crossing their edges
+  local margin = 256
+  local first = math.max(0, from - margin)
+  local matches = { color = color }
+  for _, m in ipairs(match(self:get_bytes(first, to + margin))) do
+    local s, e = first + m[1] - 1, first + m[2] - 2
+    if e >= from and s <= to then matches[#matches + 1] = { s, e } end
+  end
+  return matches
+end
 
 
 -------------------------------------------------------------- workspace, hook
