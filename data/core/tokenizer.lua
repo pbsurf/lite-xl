@@ -4,11 +4,13 @@ local config = require "core.config"
 
 local tokenizer = {}
 local bad_patterns = {}
--- Whether the line being tokenized is all ASCII, and the string functions for
--- it: then the byte ones, which give the same results without converting
--- between character and byte positions. Set by tokenizer.tokenize, which
--- doesn't yield.
-local ascii
+-- Whether the line being tokenized is all ASCII or not valid UTF-8, and the
+-- string functions for it: then the byte ones. In ASCII they give the same
+-- results without converting between character and byte positions; in text
+-- that isn't UTF-8 the utf8 ones fail (utf8.len returns nil), so there patterns
+-- match bytes, also those that need utf8.find in ASCII. Set by
+-- tokenizer.tokenize, which doesn't yield.
+local bytewise, invalid_utf8
 local find, sub, len, byte = string.ufind, string.usub, string.ulen, string.ubyte
 
 -- A pattern's type is a table, one per capture, also when a pair's end, the
@@ -205,15 +207,15 @@ local function find_text(text, p, offset, at_start, close)
     local capture
     if m.pattern then
       local pattern = anchor and m.anchored or m.pattern
-      local find = m.byte_safe and find or string.ufind
+      local find = (m.byte_safe or invalid_utf8) and find or string.ufind
       s, e, capture = find(text, pattern, next)
       res = capture ~= nil and { find(text, pattern, next) } or nil
     else
       local flags = anchor and regex.ANCHORED or 0
-      local offset = ascii and next or text:ucharpos(next)
+      local offset = bytewise and next or text:ucharpos(next)
       s, e, capture = regex.find(m.regex, text, offset, flags)
       res = capture ~= nil and { regex.find(m.regex, text, offset, flags) } or nil
-      if s and not ascii then -- set correct utf8 len for regex result
+      if s and not bytewise then -- set correct utf8 len for regex result
         local char_pos_1 = s > next and string.ulen(text:sub(1, s)) or next
         local char_pos_2 = string.ulen(text:sub(1, e))
         if res then
@@ -258,8 +260,9 @@ function tokenizer.tokenize(incoming_syntax, text, state, resume)
     return { "normal", text }, state
   end
 
-  ascii = not text:find("[\128-\255]")
-  if ascii then
+  invalid_utf8 = text:find("[\128-\255]") and not string.ulen(text)
+  bytewise = invalid_utf8 or not text:find("[\128-\255]")
+  if bytewise then
     find, sub, len, byte = string.find, string.sub, string.len, string.byte
   else
     find, sub, len, byte = string.ufind, string.usub, string.ulen, string.ubyte
