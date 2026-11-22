@@ -849,7 +849,18 @@ local function show_find(av, toggle)
     set_target(searchable(node.active_view) and node.active_view or nil)
     local doc = view_is_open(doc_view) and target_doc(doc_view)
     if doc then
+      -- the selection, as the text to search: in hex for Hex, and none if
+      -- it isn't text (bytes of a hex view)
       local original_text = doc:get_text(table.unpack({ doc:get_selection() }))
+      if hex_mode() then
+        original_text = original_text:gsub(".", function(c)
+          return string.format("%02X ", c:byte())
+        end):sub(1, -2)
+      elseif not string.ulen(original_text)
+        or original_text:find("[%z\1-\8\11\12\14-\31\127]")
+      then
+        original_text = ""
+      end
       local doc_text = original_text
       if not matchcase:is_checked() then doc_text = lower(doc_text) end
       local current_text = findtext:get_text()
