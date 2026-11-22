@@ -631,12 +631,18 @@ local function find(reverse, typing)
       doc, line, col, query, opt
     )
 
+    -- Whether what was selected is a match of the search (as Highlight All
+    -- matches, so also for patterns, regexes and hex): then the new match is
+    -- selected from its end, for the next search to start after it; else
+    -- (more of the text typed) from its start, for the match to grow in place
     local current_text = doc:get_text(
       table.unpack({ doc:get_selection() })
     )
-
-    if opt.no_case and not opt.regex and not opt.pattern then
-      current_text = current_text:ulower()
+    local function selection_matched()
+      if current_text == "" then return true end
+      local match = get_matcher()
+      local m = match and match(current_text)[1]
+      return m ~= nil and m[1] == 1 and m[2] == #current_text + 1
     end
 
     if line1 then
@@ -644,7 +650,7 @@ local function find(reverse, typing)
       if opt.no_case and not opt.regex and not opt.pattern then
         text = text:ulower()
       end
-      if reverse or (current_text == text or current_text == "") then
+      if reverse or selection_matched() then
         doc:set_selection(line1, col2, line2, col1)
       else
         doc:set_selection(line1, col1, line2, col2)
