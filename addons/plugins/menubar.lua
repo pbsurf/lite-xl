@@ -65,6 +65,7 @@ config.plugins.menubar = common.merge({
       { command = "doc:save-as-picker", text = "Save As..." },
       { command = "core:save-all", text = "Save All" },
       { command = "doc:reload", text = "Reload from Disk" },
+      { command = "hexview:open-as-hex", text = "Open as Hex" },
       { command = "file:rename", text = "Rename File..." },
       { command = "file:delete", text = "Delete File" },
       "-",
