@@ -31,9 +31,10 @@ static pcre2_code* regex_get_pattern(lua_State *L, bool* should_free) {
     size_t pattern_len = 0;
     const char* pattern = luaL_checklstring(L, 1, &pattern_len);
 
+    /* MATCH_INVALID_UTF: as in f_pcre_compile */
     re = pcre2_compile(
       (PCRE2_SPTR)pattern,
-      pattern_len, PCRE2_UTF,
+      pattern_len, PCRE2_UTF | PCRE2_MATCH_INVALID_UTF,
       &errornumber, &erroroffset, NULL
     );
 
@@ -141,7 +142,9 @@ static int f_pcre_compile(lua_State *L) {
   size_t len;
   PCRE2_SIZE errorOffset;
   int errorNumber;
-  int pattern = PCRE2_UTF;
+  // MATCH_INVALID_UTF: text that isn't UTF-8 (a binary or Latin-1 file) doesn't
+  // match where it's invalid, rather than making every match an error
+  int pattern = PCRE2_UTF | PCRE2_MATCH_INVALID_UTF;
   const char* str = luaL_checklstring(L, 1, &len);
   if (lua_gettop(L) > 1) {
     const char* options = luaL_checkstring(L, 2);
