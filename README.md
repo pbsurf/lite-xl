@@ -112,8 +112,8 @@ upstream's `release/v2.1.x`. Additions to the editor:
 * **Final newline:** as in VS Code, a file's final newline is followed by an
   empty last line, where the cursor can go, and files are saved byte for byte.
   Saving adds a missing final newline unless `config.insert_final_newline` is
-  false. Line endings are CRLF only if all are; a file with mixed endings keeps
-  them as they were.
+  false (or the doc's own `insert_final_newline`). Line endings are CRLF only if
+  all are; a file with mixed endings keeps them as they were.
 * **Text that isn't UTF-8** (Latin-1, binary): each invalid byte is one
   character, drawn as U+FFFD, and the caret, selections and clicks line up with
   what's drawn; highlighting and regex search work on such lines.

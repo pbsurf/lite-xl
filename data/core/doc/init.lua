@@ -167,7 +167,11 @@ function Doc:save(filename, abs_filename)
   else
     assert(self.filename or abs_filename, "calling save on unnamed doc without absolute path")
   end
-  if config.insert_final_newline and self.lines[#self.lines] ~= "\n" then
+  -- doc.insert_final_newline (hexview sets it for a binary file opened as
+  -- text) takes precedence over the config
+  local final_newline = self.insert_final_newline
+  if final_newline == nil then final_newline = config.insert_final_newline end
+  if final_newline and self.lines[#self.lines] ~= "\n" then
     -- in CRLF, a last line ending in "\r" ends in half of the newline
     local last = self.lines[#self.lines]
     if self.crlf and last:sub(-2) == "\r\n" then
