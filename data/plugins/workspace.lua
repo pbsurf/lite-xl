@@ -106,6 +106,10 @@ local function load_view(t)
     if not t.filename then
       -- document not associated to a file
       dv = DocView(core.open_doc())
+    elseif not system.get_file_info(t.filename) and (t.text or "") == "" then
+      -- deleted or moved since: no tab for it (it would open as a new empty
+      -- file); a named file never saved keeps its tab if it had text
+      core.warn("Not reopening \"%s\": file not found", t.filename)
     else
       -- we have a filename, try to read the file
       local ok, doc = pcall(core.open_doc, t.filename)
