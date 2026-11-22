@@ -83,7 +83,7 @@ function search.find(doc, line, col, text, opt)
   end
 
   if opt.wrap then
-    opt = { no_case = opt.no_case, regex = opt.regex, reverse = opt.reverse }
+    opt = { no_case = opt.no_case, regex = opt.regex, pattern = opt.pattern, reverse = opt.reverse }
     if opt.reverse then
       return search.find(doc, #doc.lines, #doc.lines[#doc.lines], text, opt)
     else
