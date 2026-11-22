@@ -249,6 +249,8 @@ local Results = {
   prev_search_id = 0
 }
 
+local MAX_COUNT = 100000
+
 ---@param text string
 ---@param doc core.doc
 function Results:find(text, doc, force)
@@ -276,11 +278,17 @@ function Results:find(text, doc, force)
   end
 
   self.prev_search_id = core.add_thread(function()
-    self.matches = {}
+    self.matches, self.capped = {}, false
     local lines_count = #doc.lines
     for i=1, lines_count do
-      for _, m in ipairs(match(doc.lines[i])) do
+      for _, m in ipairs(match(doc.lines[i], MAX_COUNT - #self.matches)) do
         table.insert(self.matches, {line = i, col = m[1]})
+      end
+      -- counted up to a limit: a short search in a large file (one byte in a
+      -- hex view's) can match millions of times
+      if #self.matches >= MAX_COUNT then
+        self.capped = true
+        break
       end
       if i % 100 == 0 then
         coroutine.yield()
@@ -309,7 +317,7 @@ end
 
 function Results:clear()
   self.text = ""
-  self.matches = {}
+  self.matches, self.capped = {}, false
   self.doc = nil
   status:set_label("")
 end
@@ -320,6 +328,7 @@ function Results:set_status()
   if total > 0 then
     status:set_label(
       "Result: " .. tostring(current .. " of " .. tostring(total))
+        .. (self.capped and "+" or "")
     )
   elseif get_matcher() then -- (none for no text or an invalid regex)
     status:set_label({ style.error, "0 results" })
@@ -641,7 +650,7 @@ local function find(reverse, typing)
     local function selection_matched()
       if current_text == "" then return true end
       local match = get_matcher()
-      local m = match and match(current_text)[1]
+      local m = match and match(current_text, 1)[1]
       return m ~= nil and m[1] == 1 and m[2] == #current_text + 1
     end
 
@@ -901,8 +910,9 @@ end
 --------------------------------------------------------------------------------
 -- Highlight all matches (DocView line marks)
 --------------------------------------------------------------------------------
--- A function returning a line's matches as a list of { col1, col2 (exclusive) }
--- for the current search text and options; nil if there's nothing to find
+-- A function returning a line's matches as a list of { col1, col2 (exclusive) },
+-- at most max if given, for the current search text and options; nil if
+-- there's nothing to find
 local matcher_key, matcher = nil, nil
 function get_matcher()
   local text, use_pattern, use_regex = search_query()
@@ -916,9 +926,9 @@ function get_matcher()
   if use_regex then
     local re = regex.compile(text, no_case and "im" or "m")
     if not re then return nil end
-    matcher = function(line_text)
+    matcher = function(line_text, max)
       local found, col = {}, 1
-      while col <= #line_text do
+      while col <= #line_text and #found < (max or math.huge) do
         local s, e = re:cmatch(line_text, col)
         if not s then break end
         if e > s then table.insert(found, { s, e }) end
@@ -935,10 +945,10 @@ function get_matcher()
     end
     if no_case and plain then text = lower(text) end
     if use_pattern and not pcall(string.find, "", text) then return nil end
-    matcher = function(line_text)
+    matcher = function(line_text, max)
       if no_case and plain then line_text = lower(line_text) end
       local found, col = {}, 1
-      while col <= #line_text do
+      while col <= #line_text and #found < (max or math.huge) do
         local s, e = line_text:find(text, col, plain)
         if not s then break end
         if e >= s then table.insert(found, { s, e + 1 }) end
