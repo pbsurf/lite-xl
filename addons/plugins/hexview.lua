@@ -4,7 +4,9 @@
 -- (config.plugins.hexview.detect_bytes) have a NUL; its Doc then reads it as
 -- no text (doc.binary, Doc:read_file) and can't be saved, and
 -- core.get_doc_view_class gives a HexView for it wherever a doc is opened.
--- hexview:open-as-hex shows any file's bytes. The view reads the file in
+-- hexview:open-as-hex shows any file's bytes, and hexview:open-as-text opens
+-- a binary file for editing as text (doc.force_text; config.text_files for
+-- files always opened so), saved byte for byte. The view reads the file in
 -- chunks as it draws them, so a file of any size opens at once. Rows are as
 -- many bytes as fit (a power of two), and search_ui searches the bytes, as
 -- text or as hex (get_search_doc).
@@ -18,6 +20,8 @@ local Doc = require "core.doc"
 local DocView = require "core.docview"
 local View = require "core.view"
 local StatusView = require "core.statusview"
+local RootView = require "core.rootview"
+local ContextMenu = require "core.contextmenu"
 
 config.plugins.hexview = common.merge({
   -- how many bytes from the start of a file are checked for a NUL byte
@@ -26,6 +30,13 @@ config.plugins.hexview = common.merge({
   bytes_per_row = "auto",
   -- files up to this size can be searched (search_ui reads them whole)
   search_max_size = 64 * 1024 * 1024,
+  -- files opened as text though their first bytes have a NUL (UTF-16 text,
+  -- logs with stray NULs): Lua patterns matched against the absolute path,
+  -- e.g. { "%.log$" }
+  text_files = {},
+  -- opening a binary file larger than this as text asks first: a few long
+  -- lines are slow to edit
+  text_max_size = 5 * 1024 * 1024,
 }, config.plugins.hexview)
 
 local CHUNK = 64 * 1024 -- bytes read from the file at once
@@ -48,15 +59,36 @@ local function is_binary_file(filename)
 end
 
 
--- A binary file reads as no text, and docs count their reads (file_version),
--- for views of their file's bytes to read it again
+local function is_text_file(path)
+  for _, pattern in ipairs(config.plugins.hexview.text_files) do
+    if path:find(pattern) then return true end
+  end
+  return false
+end
+
+
+-- A binary file reads as no text, unless it's opened as text (force_text,
+-- text_files): then core keeps its bytes as read (a "\r" of mixed line endings
+-- in its line), and no final newline is added or whitespace trimmed (the
+-- trimwhitespace plugin) when it's saved. Docs count
+-- their reads and saves (file_version), for views of their file's bytes to
+-- read it again.
 local doc_read_file = Doc.read_file
 function Doc:read_file(filename)
   self.file_version = (self.file_version or 0) + 1
-  self.binary = is_binary_file(self.abs_filename or filename) or nil
+  local path = self.abs_filename or filename
+  local binary = is_binary_file(path)
+  self.binary = binary and not self.force_text and not is_text_file(path) or nil
   if self.binary then
     core.redraw = true
     return { "\n" }, false
+  end
+  if binary then
+    self.insert_final_newline, self.disable_trim_whitespace = false, true
+    self.hexview_as_text = true
+  elseif self.hexview_as_text then -- no longer binary: as other files again
+    self.insert_final_newline, self.disable_trim_whitespace = nil, nil
+    self.hexview_as_text = nil
   end
   return doc_read_file(self, filename)
 end
@@ -66,7 +98,9 @@ function Doc:save(...)
   if self.binary then
     error(string.format("%s is a binary file, open read-only", self.filename or "file"))
   end
-  return doc_save(self, ...)
+  local res = doc_save(self, ...)
+  self.file_version = (self.file_version or 0) + 1
+  return res
 end
 
 
@@ -518,19 +552,156 @@ end
 
 command.add(HexView, commands)
 
--- any file's saved bytes, beside its doc's view
+-- Replaces each view of doc of class `from` (exactly: not a CommandView for
+-- DocView) with a `to` of it, in its place; whether there was one
+local function replace_views(doc, from, to)
+  local root = core.root_view.root_node
+  local replaced = false
+  for _, view in ipairs(root:get_children()) do
+    if view.doc == doc and getmetatable(view) == from then
+      local node = root:get_node_for_view(view)
+      local active = node.active_view
+      local new = to(doc)
+      node:add_view(new, node:get_view_idx(view))
+      node:remove_view(root, view)
+      node:set_active_view(active == view and new or active)
+      if core.active_view == view then core.set_active_view(new) end
+      replaced = true
+    end
+  end
+  return replaced
+end
+
+---Opens a binary doc for editing as text, in place of its hex views; asks
+---first if it's larger than text_max_size.
+---@param doc core.doc
+local function open_as_text(doc)
+  if not doc.binary then core.root_view:open_doc(doc) return end
+  local function open()
+    doc.force_text = true
+    doc:load(doc.abs_filename)
+    if not replace_views(doc, HexView, DocView) then core.root_view:open_doc(doc) end
+  end
+  local info = system.get_file_info(doc.abs_filename)
+  local size = info and info.size or 0
+  if size <= config.plugins.hexview.text_max_size then open() return end
+  core.nag_view:show("Open as Text", string.format(
+    "%s is %s of binary data: as text, its few long lines may be slow to edit. Open it as text?",
+    doc:get_name(), common.format_size(size)), {
+    { text = "Open as Text", default_yes = true },
+    { text = "Cancel", default_no = true },
+  }, function(item)
+    if item.text == "Open as Text" then open() end
+  end)
+end
+
+---Shows a doc's file as hex: a binary file opened as text goes back to hex
+---views in place of its text ones (once saved); a text file's opens beside
+---`view` (its doc's view, if given), or in the active split.
+---@param doc core.doc
+---@param view? core.view
+local function open_as_hex(doc, view)
+  if doc.force_text then
+    if doc:is_dirty() then
+      core.warn("%s has unsaved changes: save them before opening it as hex", doc:get_name())
+      return
+    end
+    doc.force_text = nil
+    doc:load(doc.abs_filename)
+    if doc.binary then
+      if not replace_views(doc, DocView, HexView) then core.root_view:open_doc(doc) end
+      return
+    end
+  end
+  local node = view and core.root_view.root_node:get_node_for_view(view)
+    or core.root_view:get_active_node_default()
+  for _, v in ipairs(node.views) do
+    if v:is(HexView) and v.doc == doc then node:set_active_view(v) return end
+  end
+  local idx = view and node:get_view_idx(view)
+  node:add_view(HexView(doc), idx and idx + 1)
+end
+
+command.add(function()
+  local view = core.active_view
+  return view:is(HexView) and view.doc.binary == true, view
+end, {
+  ["hexview:open-as-text"] = function(hv) open_as_text(hv.doc) end,
+})
+
 command.add(function()
   local view = core.active_view
   return view:is(DocView) and view.doc.abs_filename ~= nil, view
 end, {
-  ["hexview:open-as-hex"] = function(dv)
-    local node = core.root_view.root_node:get_node_for_view(dv)
-    for _, view in ipairs(node.views) do
-      if view:is(HexView) and view.doc == dv.doc then node:set_active_view(view) return end
-    end
-    node:add_view(HexView(dv.doc), node:get_view_idx(dv) + 1)
-  end,
+  ["hexview:open-as-hex"] = function(dv) open_as_hex(dv.doc, dv) end,
 })
+
+-- in the tab menu; a file's view isn't moved to the bottom panel (files never
+-- open there), which the menu offers for views other than DocViews
+for _, item in ipairs(RootView.tab_menu_items) do
+  if item.text == "Move to Panel" then
+    local show = item.show
+    item.show = function(node, view)
+      return not view:is(HexView) and (not show or show(node, view))
+    end
+  end
+end
+table.insert(RootView.tab_menu_items, ContextMenu.DIVIDER)
+table.insert(RootView.tab_menu_items, {
+  text = "Open as Text",
+  show = function(_, view) return view:is(HexView) and view.doc.binary == true end,
+  command = function(_, view) open_as_text(view.doc) end,
+})
+table.insert(RootView.tab_menu_items, {
+  text = "Open as Hex",
+  show = function(_, view) return getmetatable(view) == DocView and view.doc.force_text == true end,
+  command = function(_, view) open_as_hex(view.doc, view) end,
+})
+
+-- in the file browser's menu: "Open as Text" for a binary file, "Open as Hex"
+-- for one opened as text (other files: hexview:open-as-hex, in the File menu)
+if config.plugins.treeview ~= false then
+  local ok, treeview = pcall(require, "plugins.treeview")
+  if ok and treeview and treeview.contextmenu then
+    local function tree_file()
+      local item = treeview.hovered_item or treeview.selected_item
+      return item and item.type == "file" and item or nil
+    end
+    local function opens_as_hex(item)
+      local doc
+      for _, d in ipairs(core.docs) do
+        if d.abs_filename == item.abs_filename then doc = d end
+      end
+      if doc then return doc.binary == true end
+      return is_binary_file(item.abs_filename) and not is_text_file(item.abs_filename)
+    end
+    local function open_file(item)
+      return core.open_doc(core.normalize_to_project_dir(item.abs_filename))
+    end
+    command.add(function()
+      local item = tree_file()
+      return item ~= nil and (core.active_view == treeview or treeview.contextmenu.show_context_menu), item
+    end, {
+      ["hexview:open-file-as-text"] = function(item) open_as_text(open_file(item)) end,
+      ["hexview:open-file-as-hex"] = function(item)
+        local doc = open_file(item)
+        if doc.binary then core.root_view:open_doc(doc) else open_as_hex(doc) end
+      end,
+    })
+    treeview.contextmenu:register(function()
+      local item = core.active_view == treeview and treeview.hovered_item
+      return item and item.type == "file" and opens_as_hex(item)
+    end, { { text = "Open as Text", command = "hexview:open-file-as-text" } })
+    treeview.contextmenu:register(function()
+      local item = core.active_view == treeview and treeview.hovered_item
+      if not (item and item.type == "file") then return false end
+      for _, d in ipairs(core.docs) do
+        if d.abs_filename == item.abs_filename then return d.force_text == true end
+      end
+      return false
+    end, { { text = "Open as Hex", command = "hexview:open-file-as-hex" } })
+  end
+end
 
 keymap.add {
   ["left"] = "hexview:move-to-previous-byte",

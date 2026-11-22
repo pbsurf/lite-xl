@@ -174,7 +174,11 @@ another repository's version, uninstalls removing dependents under `--assume-yes
   offset, and the value at the caret in the status bar's tooltip. Rows are as
   many bytes as fit (8, 16 or 32). search_ui searches it as text or, with its
   Hex option, as bytes (`89 50 ?? 47`). Such files can't be saved, and project
-  search skips them. `hexview:open-as-hex` shows any file's bytes.
+  search skips them. "Open as Hex" (File menu, `hexview:open-as-hex`) shows any
+  file's bytes. "Open as Text" (tab and file browser menus,
+  `hexview:open-as-text`) edits a binary file as text, saved byte for byte (asking first above
+  `config.plugins.hexview.text_max_size`, 5 MB); files matching
+  `config.plugins.hexview.text_files` always open as text.
 * **highlight_selection:** marks the other occurrences of the selected text (whole
   words only when a whole word is selected), in `style.selection_match`.
 * **paste_indent:** pasting several lines re-indents them as a block to where they
