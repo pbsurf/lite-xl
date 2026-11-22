@@ -54,6 +54,11 @@ end
 local function find_all_matches_in_file(t, filename, fn)
   local fp = io.open(filename)
   if not fp then return t end
+  -- binary files (a NUL in the first 8000 bytes, as git and grep tell) are
+  -- skipped: their "lines" make no results to read
+  local head = fp:read(8000)
+  if head and head:find("\0", 1, true) then fp:close() return t end
+  fp:seek("set", 0)
   local n = 1
   for line in fp:lines() do
     -- e: the column after the match, nil if unknown
