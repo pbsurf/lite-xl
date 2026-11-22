@@ -578,7 +578,15 @@ local commands = {
   end,
 
   ["doc:toggle-line-ending"] = function(dv)
-    dv.doc.crlf = not dv.doc.crlf
+    local doc = dv.doc
+    if not doc.crlf then
+      -- a line's own "\r" (a file with mixed endings) becomes part of its
+      -- CRLF ending, not a second one
+      for i, line in ipairs(doc.lines) do
+        if line:sub(-2) == "\r\n" then doc:remove(i, #line - 1, i, #line) end
+      end
+    end
+    doc.crlf = not doc.crlf
   end,
 
   ["doc:save-as"] = function(dv)

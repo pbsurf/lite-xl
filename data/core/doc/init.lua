@@ -77,6 +77,10 @@ end
 ---Reads a file as the doc's lines (each ending in "\n") and whether its line
 ---endings are CRLF; for Doc:load and Doc:reload. Add-ons may read some files
 ---differently (hexview: binary files as no text).
+---
+---Line endings are CRLF only if every one is: otherwise a "\r" stays in its
+---line's text, so a file with mixed endings (or a binary one opened as text)
+---is saved as it was read, rather than every LF becoming CRLF.
 ---@param filename string
 ---@return string[] lines
 ---@return boolean crlf
@@ -84,12 +88,11 @@ function Doc:read_file(filename)
   local fp = assert( io.open(filename, "rb") )
   local text = fp:read("a")
   fp:close()
-  local lines, crlf = {}, false
+  local crlf = text:find("\n", 1, true) ~= nil
+    and not text:find("^\n") and not text:find("[^\r]\n")
+  if crlf then text = text:gsub("\r\n", "\n") end
+  local lines = {}
   for line in (text .. "\n"):gmatch("(.-)\n") do
-    if line:byte(-1) == 13 then
-      line = line:sub(1, -2)
-      crlf = true
-    end
     lines[#lines + 1] = line .. "\n"
   end
   return lines, crlf
@@ -165,6 +168,11 @@ function Doc:save(filename, abs_filename)
     assert(self.filename or abs_filename, "calling save on unnamed doc without absolute path")
   end
   if config.insert_final_newline and self.lines[#self.lines] ~= "\n" then
+    -- in CRLF, a last line ending in "\r" ends in half of the newline
+    local last = self.lines[#self.lines]
+    if self.crlf and last:sub(-2) == "\r\n" then
+      self:remove(#self.lines, #last - 1, #self.lines, #last)
+    end
     self:insert(#self.lines, math.huge, "\n")
   end
   local fp = assert( io.open(filename, "wb") )

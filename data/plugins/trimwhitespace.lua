@@ -60,7 +60,10 @@ function trimwhitespace.trim(doc)
   local cline, ccol = doc:get_selection()
   for i = 1, #doc.lines do
     local old_text = doc:get_text(i, 1, i, math.huge)
-    local new_text = old_text:gsub("%s*$", "")
+    -- a "\r" ending the line is its line ending (a file with mixed endings
+    -- keeps it in the text, see Doc:read_file), not whitespace to trim
+    local cr = old_text:sub(-1) == "\r" and "\r" or ""
+    local new_text = old_text:sub(1, #old_text - #cr):gsub("%s*$", "") .. cr
 
     -- don't remove whitespace which would cause the caret to reposition
     if cline == i and ccol > #new_text
