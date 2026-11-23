@@ -2,7 +2,8 @@
 -- Cells: `# %%` blocks of a Python file run in a REPL in a terminal tab (the
 -- bottom panel's), one per project directory, keeping its state between runs:
 -- IPython if the interpreter has it, else python. The REPL is found as ty finds
--- the interpreter: VIRTUAL_ENV, else the project's .venv, else python3 on PATH.
+-- the interpreter (build's python backend): VIRTUAL_ENV, else the project's
+-- .venv, else python3 on PATH.
 --
 -- Code is sent as a short line, `_lx(n)  # file.py:12-20`: the code itself goes
 -- in a temp file that startup.py's _lx compiles under the source's name and
@@ -121,36 +122,21 @@ end
 
 ---------------------------------------------------------------- the interpreter
 
-local function find_on_path(name)
-  local sep = PLATFORM == "Windows" and ";" or ":"
-  for dir in (os.getenv("PATH") or ""):gmatch("[^" .. sep .. "]+") do
-    for _, ext in ipairs(PLATFORM == "Windows" and { ".exe", "" } or { "" }) do
-      local path = dir .. PATHSEP .. name .. ext
-      local info = system.get_file_info(path)
-      if info and info.type == "file" then return path end
-    end
-  end
-end
-
-local function venv_python(venv)
-  local path = venv .. PATHSEP .. (PLATFORM == "Windows" and "Scripts\\python.exe" or "bin/python")
-  return system.get_file_info(path) and path or nil
-end
+-- the interpreter as build finds it (VIRTUAL_ENV, .venv, python3 on PATH)
+local python = require "plugins.build.backends.python"
 
 ---The REPL's command for a project directory: { program, args... }, and its
 ---name ("IPython" or "Python").
 function cells.repl_command(dir)
-  local python = config.plugins.cells.python
-  if python and not common.is_absolute_path(python) then python = find_on_path(python) end
-  if not python and os.getenv("VIRTUAL_ENV") then python = venv_python(os.getenv("VIRTUAL_ENV")) end
-  python = python or venv_python(dir .. PATHSEP .. ".venv")
-  python = python or find_on_path(PLATFORM == "Windows" and "python" or "python3")
-  if not python then return nil end
+  local interpreter = config.plugins.cells.python
+  if interpreter and not common.is_absolute_path(interpreter) then interpreter = python.find_on_path(interpreter) end
+  interpreter = interpreter or python.interpreter(dir)
+  if not interpreter then return nil end
   if config.plugins.cells.ipython then
-    local ipython = common.dirname(python) .. PATHSEP .. (PLATFORM == "Windows" and "ipython.exe" or "ipython")
+    local ipython = common.dirname(interpreter) .. PATHSEP .. (PLATFORM == "Windows" and "ipython.exe" or "ipython")
     if system.get_file_info(ipython) then return { ipython }, "IPython" end
   end
-  return { python }, "Python"
+  return { interpreter }, "Python"
 end
 
 ---------------------------------------------------------------- the REPL view
@@ -240,12 +226,7 @@ function ReplView:start()
   env.LITE_XL_PYTHONSTARTUP = os.getenv("PYTHONSTARTUP") or false
   env.PYTHONSTARTUP = plugin_dir .. PATHSEP .. "startup.py"
   -- a venv's interpreter runs as if the venv were activated
-  local bin = common.dirname(cmd[1])
-  local venv = common.dirname(bin)
-  if system.get_file_info(venv .. PATHSEP .. "pyvenv.cfg") then
-    env.VIRTUAL_ENV = venv
-    env.PATH = bin .. (PLATFORM == "Windows" and ";" or ":") .. (os.getenv("PATH") or "")
-  end
+  for k, v in pairs(python.environment(cmd[1])) do env[k] = v end
   if self.started then
     terminal:scrollback(0)
     local shifts = terminal:output((select(1, terminal:cursor()) > 0 and "\r\n" or "") .. "\x1b[2m-- restarted --\x1b[0m\r\n")

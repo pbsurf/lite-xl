@@ -289,7 +289,7 @@ another repository's version, uninstalls removing dependents under `--assume-yes
   Lua (`require("plugins.debug").session`).
 * **cells:** Python `# %%` cells run in a REPL in a bottom panel tab, one per
   project, keeping its state: IPython if the interpreter has it, else python
-  (`VIRTUAL_ENV`, else the project's `.venv`, else `python3`). ctrl+enter runs
+  (as build finds it). ctrl+enter runs
   the cell at the caret (or the selected lines), shift+enter runs it and moves to
   the next, ctrl+alt+enter runs the whole file; also run cells above, interrupt
   and restart. Code runs under the file's name and line numbers, so tracebacks
