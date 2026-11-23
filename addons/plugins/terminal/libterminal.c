@@ -191,6 +191,7 @@ typedef struct {
   view_e current_view;
   view_t views[VIEW_MAX];                            // Normally just two buffers, normal, and alternate.
   paste_mode_e paste_mode;
+  int paste_mode_count;                              // Times bracketed paste was turned on, ever.
   mode_e mode;                                       // The mode the terminal is in. 
   int reporting_focus;                               // Enables/disbles reporting focus.
   // Modes of the terminal, not of a buffer: programs set them on either side of
@@ -576,7 +577,7 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
               case 1004: terminal->reporting_focus = 1; break;
               case 1047: terminal_switch_buffer(terminal, VIEW_ALTERNATE_BUFFER); break;
               case 1049: terminal_switch_buffer(terminal, VIEW_ALTERNATE_BUFFER); break;
-              case 2004: terminal->paste_mode = PASTE_BRACKETED; break;
+              case 2004: terminal->paste_mode = PASTE_BRACKETED; ++terminal->paste_mode_count; break;
               default: unhandled = 1; break;
             }
             if ((next = strstr(next, ";")))
@@ -2006,10 +2007,14 @@ static int f_terminal_focused(lua_State* L) {
   return 0;
 }
 
+// terminal:paste_mode(): "bracketed" or "normal"; and how many times bracketed
+// paste has been turned on, ever: a shell or REPL turns it on for each prompt,
+// so a new count says a new prompt is up (a cells add-on sends the next cell then)
 static int f_terminal_paste_mode(lua_State* L) {
   terminal_t* terminal = lua_toterminal(L, 1);
   lua_pushstring(L, terminal->paste_mode == PASTE_BRACKETED ? "bracketed" : "normal");
-  return 1;
+  lua_pushinteger(L, terminal->paste_mode_count);
+  return 2;
 }
 
 // whether a full-screen program (vim, less, tmux, ...) has switched to the alternate buffer
