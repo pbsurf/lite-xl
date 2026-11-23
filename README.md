@@ -279,6 +279,15 @@ another repository's version, uninstalls removing dependents under `--assume-yes
   hover popups. The views are ordinary tabs: in the bottom panel at first, kept
   where they're dragged. Scriptable from
   Lua (`require("plugins.debug").session`).
+* **cells:** Python `# %%` cells run in a REPL in a bottom panel tab, one per
+  project, keeping its state: IPython if the interpreter has it, else python
+  (`VIRTUAL_ENV`, else the project's `.venv`, else `python3`). ctrl+enter runs
+  the cell at the caret (or the selected lines), shift+enter runs it and moves to
+  the next, ctrl+alt+enter runs the whole file; also run cells above, interrupt
+  and restart. Code runs under the file's name and line numbers, so tracebacks
+  point into it, and a cell's last expression is shown as at the prompt. Cells
+  sent while one runs wait their turn. A rule marks each cell's start, in the
+  accent color for the caret's cell.
 * **shapes:** antialiased shape helpers (squiggly underlines, circles, arrows) for plugins.
 * **qtcreator:** a light color theme matching Qt Creator's.
 

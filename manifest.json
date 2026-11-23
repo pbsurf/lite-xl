@@ -27,6 +27,14 @@
       "dependencies": { "json": {}, "terminal": {} }
     },
     {
+      "id": "cells",
+      "description": "Python cells: # %% blocks run in a REPL (IPython if installed) in a terminal tab, keeping its state; run cell, run and advance, cells above, all, selection.",
+      "version": "0.1",
+      "mod_version": "3",
+      "path": "addons/plugins/cells",
+      "dependencies": { "terminal": {} }
+    },
+    {
       "id": "debug",
       "description": "Debugger (gdb): the program in a terminal tab, breakpoints in the gutter; call stack, variables, watches, threads and breakpoints as ordinary tabs; runs the build target.",
       "version": "0.2",
