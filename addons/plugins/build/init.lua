@@ -142,6 +142,35 @@ local function save_state()
   storage.save("build", "state", build.state)
 end
 
+---What a target's remembered arguments are kept under: the target's index,
+---or what its backend's `arguments_key(target)` says (python: the file run).
+function build.arguments_key(target)
+  target = target or (build.targets and build.targets[build.state.target])
+  local backend = target and target.backend
+  return backend and backend.arguments_key and backend.arguments_key(target) or build.state.target
+end
+
+---The arguments last used under a key (build.arguments_key), newest first.
+---@return string[]
+function build.previous_arguments_list(key)
+  local list, seen = {}, {}
+  local previous = build.state.previous_arguments
+  for i = #previous, 1, -1 do
+    local text = previous[i][2]
+    if previous[i][1] == key and text and not seen[text] then
+      seen[text] = true
+      table.insert(list, text)
+    end
+  end
+  return list
+end
+
+---The arguments last used under a key, if any.
+---@return string?
+function build.previous_arguments(key)
+  return build.previous_arguments_list(key)[1]
+end
+
 
 ---Opens a file at a line (and column), as a preview.
 local function jump_to_file(file, line, col)
@@ -288,6 +317,12 @@ build.last = nil
 function build.is_running() return build.current ~= nil end
 function build.output(line) core.log_quiet(line) end
 
+---Whether a target's runs find problems in their output (python's tracebacks):
+---its `run_problems`, or its backend's.
+local function run_problems(target)
+  return target.run_problems or target.backend.run_problems or false
+end
+
 ---Starts a build, clean or run (`kind`: "Build", "Clean", "Run") of a target:
 ---the output's tab shows, and `start(finish)` is run in a thread; `finish(status)`
 ---(or build.fail) ends it, writing a footer, then calls `callback(status)`.
@@ -296,8 +331,9 @@ local function begin(kind, target, start, callback)
   local current = { kind = kind, target = target, started = system.get_time() }
   build.current = current
   panel.show(build.view, { focus = false })
-  -- a run's output isn't the build's problems
-  if kind ~= "Run" then
+  -- a run's output isn't the build's problems, but where the backend says
+  -- it is (python's tracebacks)
+  if kind ~= "Run" or run_problems(target) then
     build.view.problems = {}
     build.view.active_message = nil
   end
@@ -306,11 +342,12 @@ local function begin(kind, target, start, callback)
     if build.current ~= current then return end
     build.current = nil
     local errors, warnings = 0, 0
-    for _, message in ipairs(kind ~= "Run" and build.view.problems or {}) do
+    local problems = kind ~= "Run" or run_problems(target)
+    for _, message in ipairs(problems and build.view.problems or {}) do
       if message.type == "error" then errors = errors + 1 elseif message.type == "warning" then warnings = warnings + 1 end
     end
     local time = system.get_time() - current.started
-    if kind ~= "Run" then
+    if problems then
       build.last = { kind = kind, target = target, status = status, errors = errors, warnings = warnings, time = time }
     end
     local counts = {}
@@ -367,9 +404,10 @@ function build.set_target(target)
   config.target_debugger_commands = t.debugger_commands
   -- the arguments last used with the target, else its own (binary_arguments)
   local arguments
+  local key = build.arguments_key(t)
   for i = #build.state.previous_arguments, 1, -1 do
     local v = build.state.previous_arguments[i]
-    if v[1] == target then
+    if v[1] == key then
       arguments = v[2] or ""
       break
     end
@@ -503,8 +541,15 @@ end
 
 
 ------------------ UI Elements
+-- whether the current target's backend keeps its own arguments (arguments_key)
+local function has_own_arguments()
+  local target = build.targets and build.targets[build.state.target]
+  return target and target.backend and target.backend.arguments_key ~= nil
+end
+
 ---The binary's arguments as typed, "" if none.
 local function get_arguments_text()
+  if has_own_arguments() then return build.previous_arguments(build.arguments_key()) or "" end
   local arguments = config.target_binary_arguments
   return arguments and table.concat(build.escape_arguments(arguments), " ") or ""
 end
@@ -512,10 +557,11 @@ end
 ---Records the arguments last used with the current target, for the menu.
 local function remember_arguments(text)
   local previous = build.state.previous_arguments
+  local key = build.arguments_key()
   for i = #previous, 1, -1 do
-    if previous[i][1] == build.state.target and previous[i][2] == text then table.remove(previous, i) end
+    if previous[i][1] == key and previous[i][2] == text then table.remove(previous, i) end
   end
-  table.insert(previous, { build.state.target, text })
+  table.insert(previous, { key, text })
   if #previous > build.max_previous_arguments then table.remove(previous, 1) end
   save_state()
 end
@@ -525,6 +571,15 @@ local function get_binary_text()
   local path = core.root_project():absolute_path(config.target_binary)
   local root = core.root_project().path
   return common.path_belongs_to(path, root) and common.relative_path(root, path) or common.home_encode(path)
+end
+
+---What runs, as shown before its arguments: the backend's `run_text(target)`,
+---else the binary.
+local function get_run_text()
+  local target = build.targets[build.state.target]
+  if target and target.backend and target.backend.run_text then return target.backend.run_text(target) end
+  if not config.target_binary then return target and target.name or "" end
+  return get_binary_text()
 end
 
 local function edit_binary()
@@ -586,7 +641,7 @@ local function get_menu()
     local previous = build.state.previous_arguments
     for i = #previous, 1, -1 do
       local text = previous[i][2]
-      if previous[i][1] == build.state.target and text and not seen[text] and #binary < 6 then
+      if previous[i][1] == build.arguments_key() and text and not seen[text] and #binary < 6 then
         seen[text] = true
         table.insert(binary, {
           text = "Arguments: " .. text,
@@ -599,6 +654,21 @@ local function get_menu()
     end
     if arguments ~= "" then
       table.insert(binary, 2, { text = "Arguments: " .. arguments, info = "", active = true, command = edit_binary })
+    end
+  elseif has_own_arguments() then
+    -- what runs (python's file), with the arguments used with it
+    local arguments = get_arguments_text()
+    local function edit_arguments()
+      core.command_view:enter("Arguments for " .. get_run_text(), { text = arguments, submit = remember_arguments })
+    end
+    table.insert(binary, { text = "Run: " .. get_run_text(), command = edit_arguments })
+    if arguments ~= "" then
+      table.insert(binary, { text = "Arguments: " .. arguments, info = "", active = true, command = edit_arguments })
+    end
+    for _, text in ipairs(build.previous_arguments_list(build.arguments_key())) do
+      if text ~= arguments and text ~= "" and #binary < 6 then
+        table.insert(binary, { text = "Arguments: " .. text, command = function() remember_arguments(text) end })
+      end
     end
   end
   add_group(binary)
@@ -950,7 +1020,7 @@ function BuildView:parse_line(text, first, last)
   if not info or info.type ~= "file" then return end
   message.file, message.first, message.last = file, first, last
   table.insert(self.messages, message)
-  if build.current and build.current.kind ~= "Run" then table.insert(self.problems, message) end
+  if build.current and (build.current.kind ~= "Run" or run_problems(build.current.target)) then table.insert(self.problems, message) end
 end
 
 ---The message on a row of the screen (0 is its top), if any.
@@ -1423,27 +1493,19 @@ end, {
     end
   end,
   ["build:run-or-term-or-kill-with-arguments"] = function(arguments)
-    local relevant_previous_arguments
-    for i,v in ipairs(build.state.previous_arguments) do if v[1] == build.state.target then relevant_previous_arguments = v[2] break end end
-    core.command_view:enter(get_binary_text() .. " ", {
+    -- the arguments used with this target (python: with this file), newest first
+    local key = build.arguments_key()
+    local previous = build.previous_arguments_list(key)
+    core.command_view:enter(get_run_text() .. " ", {
       submit = function(text)
-        config.target_binary_arguments = build.argument_string_to_table(text)
+        if not has_own_arguments() then config.target_binary_arguments = build.argument_string_to_table(text) end
+        remember_arguments(text)
         command.perform("build:run-or-term-or-kill", text)
-        local has = false
-        for i,v in ipairs(build.state.previous_arguments) do
-          if v[1] == build.state.target and v[2] == text then
-            has = i
-          end
-        end
-        if has then table.remove(build.state.previous_arguments, has) end
-        table.insert(build.state.previous_arguments, { build.state.target, text })
-        if #build.state.previous_arguments > build.max_previous_arguments then table.remove(build.state.previous_arguments, 1) end
-        save_state()
       end,
       suggest = function(text)
-        return common.fuzzy_match(build.state.previous_arguments, text)
+        return common.fuzzy_match(previous, text)
       end,
-      text = relevant_previous_arguments or ""
+      text = previous[1] or ""
     })
   end
 })
