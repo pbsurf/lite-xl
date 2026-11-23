@@ -8,7 +8,10 @@
 -- cmd /c on Windows, or options.shell) and process/cppbuild (run directly),
 -- with options.cwd and options.env (over tasks.json's top-level options),
 -- dependsOn (run in sequence); launch configurations' program, args, cwd, environment (or env)
--- and setupCommands, or a command (node-terminal), run in the build terminal.
+-- and setupCommands, or a command (node-terminal), run in the build terminal;
+-- Python ones (debugpy, python) run their program or module with the
+-- interpreter (theirs, else as the python backend finds it), their tracebacks
+-- found as errors.
 -- Errors are found by build's parser of gcc's and MSVC's formats (as "$gcc"
 -- and "$msCompile"), with paths relative to the task's cwd. Variables: ${workspaceFolder}, ${workspaceFolderBasename},
 -- ${file}, ${relativeFile}, ${fileBasename}, ${fileBasenameNoExtension},
@@ -28,6 +31,8 @@ local vscode = { priority = -1 }
 local PLATFORM_KEY = PLATFORM == "Windows" and "windows" or PLATFORM == "Mac OS X" and "osx" or "linux"
 -- launch configuration types debugged with gdb
 local DEBUGGABLE = { cppdbg = true, gdb = true, lldb = true }
+-- launch configuration types run with the Python interpreter (python backend)
+local PYTHON = { debugpy = true, python = true }
 
 ---Removes comments and trailing commas (outside strings) from JSON with
 ---comments, as VS Code's settings files allow.
@@ -238,7 +243,11 @@ function vscode.infer()
         end
         for name, value in pairs(config.env or {}) do env[name] = vscode.substitute(value) end
         target.env = next(env) and env or nil
-        if DEBUGGABLE[config.type] and config.program then
+        if PYTHON[config.type] and (config.program or config.module) then
+          -- substituted when run: "${file}" is the file then
+          target.python = { program = config.program, module = config.module, args = config.args, python = config.python }
+          target.run_problems = true
+        elseif DEBUGGABLE[config.type] and config.program then
           target.binary = absolute(vscode.substitute(config.program))
           target.binary_arguments = vscode.substitute(config.args or {})
           local commands = {}
@@ -285,9 +294,42 @@ function vscode.build(target, callback)
 end
 
 
-function vscode.can_run(target) return target.binary ~= nil or target.command ~= nil end
+function vscode.can_run(target) return target.binary ~= nil or target.command ~= nil or target.python ~= nil end
+
+-- a Python configuration's command: its program (or -m module) and args (or
+-- the arguments given), run by its "python" or the project's interpreter
+local function python_command(target, arguments)
+  local backend = build.get_backends("python")
+  backend.reset_parser()
+  local p = target.python
+  local args = arguments or vscode.substitute(p.args or {})
+  if type(args) == "string" then args = build.argument_string_to_table(args) or {} end
+  local interpreter = p.python and vscode.substitute(p.python) or backend.interpreter()
+  if not interpreter then error("no Python interpreter found", 0) end
+  local cmd = { interpreter }
+  if p.module then
+    table.insert(cmd, "-m")
+    table.insert(cmd, vscode.substitute(p.module))
+  else
+    table.insert(cmd, absolute(vscode.substitute(p.program)))
+  end
+  for _, arg in ipairs(args) do table.insert(cmd, tostring(arg)) end
+  cmd.cwd = target.wd
+  cmd.env = common.merge(backend.environment(interpreter), target.env)
+  return cmd
+end
+
+-- Python configurations' tracebacks are found as the python backend finds them
+function vscode.parse_compile_line(line)
+  local current = build.current
+  if current and current.target.python then
+    return build.get_backends("python").parse_compile_line(line)
+  end
+  return build.parse_compile_line(line)
+end
 
 function vscode.run(target, arguments)
+  if target.python then return python_command(target, arguments) end
   if target.command then
     return build.get_run_command(target, target.command, nil, true)
   end

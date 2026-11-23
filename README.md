@@ -260,6 +260,14 @@ another repository's version, uninstalls removing dependents under `--assume-yes
   configuration (building with its preLaunchTask, running or debugging its
   program in its `cwd` with its `args` and environment) and per task; re-read
   when saved, and the targets are found again on changing project.
+  In a Python project, targets running the current file (saved first, in the
+  project's directory, with the arguments last used with that file), each
+  package with a `__main__.py` (`python -m`), and `ruff check` / `ty check`;
+  the interpreter is found as ty finds it (`VIRTUAL_ENV`, the project's `.venv`,
+  `python3`). A traceback's innermost frame in the project is an error, with
+  the exception as its message, the other frames notes; f4 goes there, as for
+  ruff's and ty's messages. VS Code's `debugpy` launch configurations run the
+  same way.
 * **debug:** a debugger (gdb), written for following what code does as much as
   for finding bugs. The program runs in a terminal tab of its own (a pty from the
   terminal plugin), so it reads the keyboard; f5 builds the target and starts it,

@@ -20,7 +20,7 @@
     },
     {
       "id": "build",
-      "description": "Build plugin (lite-xl-ide 50c1b40): builds and runs in a terminal, with clickable errors; a task backend and targets from VS Code's tasks.json and launch.json.",
+      "description": "Build plugin (lite-xl-ide 50c1b40): builds and runs in a terminal, with clickable errors; a task backend, targets from VS Code's tasks.json and launch.json, and Python (run file, -m, ruff and ty, tracebacks as errors).",
       "version": "0.3",
       "mod_version": "3",
       "path": "addons/plugins/build",
