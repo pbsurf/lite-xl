@@ -15,7 +15,8 @@
 #   LITE_BUILD    CMake build dir (default: build/; e.g. build-prof/ for profiling)
 #   LITE_BUILD_TYPE  CMAKE_BUILD_TYPE when configuring it (default: RelWithDebInfo)
 #   LITE_USERDIR  user config dir (default: user/ next to this repo)
-#   LITE_CLANGD   clangd for the lsp plugin (default: the Android NDK's, 17.0.2)
+#   LITE_CLANGD   clangd for the lsp plugin (default: unset; the user config then
+#                 takes clangd from PATH, e.g. apt's clangd)
 set -e
 
 src=$(dirname "$(dirname "$(readlink -f "$0")")")
@@ -49,8 +50,7 @@ for f in "$src"/data/core/*; do ln -sfn "$f" "$datadir/core/"; done
 ln -sfn "$build/start.lua" "$datadir/core/start.lua"
 
 : "${LITE_USERDIR:=$(dirname "$src")/user}"
-: "${LITE_CLANGD:=$HOME/android-sdk/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/clangd}"
-export LITE_USERDIR LITE_CLANGD
+export LITE_USERDIR
 
 # Native modules of our add-ons are built into <build>/addons/plugins/<add-on>, a
 # directory of add-ons the user module adds as EXEDIR/addons (core.add_addon_dir),
