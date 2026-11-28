@@ -2003,6 +2003,8 @@ function core.on_event(type, ...)
     if buttons == 0 and next(mouse.held) then core.root_view:end_mouse_press() end
     core.root_view:on_mouse_moved(x, y, dx, dy)
   elseif type == "mousepressed" then
+    local _, x, y = ...
+    core.root_view:end_stale_touch(x, y)
     if not core.root_view:on_mouse_pressed(...) then
       did_keymap = keymap.on_mouse_pressed(...)
     end

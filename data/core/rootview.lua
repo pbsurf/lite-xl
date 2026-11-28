@@ -667,6 +667,17 @@ function RootView:on_touch_canceled(x, y, id)
 end
 
 
+-- a touch whose release never came (the finger left the screen past the
+-- window's edge) ends when a mouse button is pressed (touches don't send mouse
+-- events, so no finger is down) or the window loses focus; till then pointer
+-- moves were ignored, so hover catches up with the pointer at x, y
+function RootView:end_stale_touch(x, y)
+  if not self.touch then return end
+  self.touch = nil
+  if x then self:on_mouse_moved(x, y, 0, 0) end
+end
+
+
 function RootView:on_mouse_wheel(dy, dx)
   local x, y = self.mouse.x, self.mouse.y
   -- the command view's suggestions are drawn over the node above it
@@ -698,6 +709,7 @@ end
 function RootView:on_focus_lost(...)
   -- an open menu closes, as menus do elsewhere
   if core.context_menu then core.context_menu:hide() end
+  self:end_stale_touch()
   -- We force a redraw so documents can redraw without the cursor.
   core.redraw = true
 end
