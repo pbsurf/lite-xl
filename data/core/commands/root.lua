@@ -93,6 +93,20 @@ for _, dir in ipairs { "left", "right", "up", "down" } do
     end
   end
 
+  -- the outermost split with this node's edge: a full height column, say,
+  -- beside a split of the editor above and below (RootView:get_outer_node)
+  t["root:split-" .. dir .. "-outer"] = function(node)
+    local av = node.active_view
+    core.root_view:get_outer_node(node, dir):split(dir)
+    if av:is(DocView) then
+      core.root_view:open_doc(av.doc)
+    end
+  end
+
+  t["root:move-to-edge-" .. dir] = function(node)
+    core.root_view:move_view_to_edge(node.active_view, dir)
+  end
+
   t["root:switch-to-" .. dir] = function(node)
     local x, y
     if dir == "left" or dir == "right" then

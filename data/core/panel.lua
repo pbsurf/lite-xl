@@ -112,10 +112,11 @@ function panel.init_leaf(node)
   end
 end
 
--- a panel leaf's split makes another
+-- a split of the panel's leaf, or of its region (an outer split), makes another
+-- leaf of it
 local node_split = Node.split
 function Node:split(...)
-  local is_panel = self.is_panel
+  local is_panel = panel.is_region(self)
   local node = node_split(self, ...)
   if is_panel then panel.init_leaf(node) end
   return node

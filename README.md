@@ -48,6 +48,13 @@ upstream's `release/v2.1.x`. Additions to the editor:
   its tabs, their programs running on, and shows it again (empty if it had none,
   to drag tabs to). The workspace saves it
   (the tabs that can be restored, like the debugger's) and restores it hidden.
+* **Outer splits:** a split can span more than the split it's made from: a full
+  height column beside a split of the editor above and below, or beside the
+  bottom panel. ctrl+alt+shift+j/l/i/k (`root:split-<dir>-outer`) splits the
+  outermost node sharing the active split's edge; a tab dropped within a few
+  pixels of a split's edge does the same (the drop preview shows it).
+  `root:move-to-edge-<dir>` moves the active tab to a new split along that edge
+  of the editor area, above the panel (Vim's ctrl+w H/J/K/L).
 * **Preview tabs** (`core.reusable`, from the ephemeral_tabs plugin, which this
   replaces): a file opened while browsing (a click in the tree, go to definition,
   a search result, ...; callers pass `{ preview = true }` to `RootView:open_doc`)

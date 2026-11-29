@@ -199,6 +199,71 @@ function RootView:get_unlocked_root()
 end
 
 
+-- the kind of split along a direction, and the side of it the direction points to
+local split_kind = { left = "hsplit", right = "hsplit", up = "vsplit", down = "vsplit" }
+local split_side = { left = "a", up = "a", right = "b", down = "b" }
+
+-- what a node's outer splits and moves stay within: the bottom panel's region
+-- for a node of it, else the editor area (with the panel)
+local function get_area(self, node)
+  return panel.is_region(node) and panel.get_region() or self:get_unlocked_root()
+end
+
+---The outermost node whose edge in direction `dir` is `node`'s own, within the
+---editor area (with the bottom panel), or the panel for a node of it: what an
+---outer split of `node` splits (root:split-<dir>-outer, a tab dropped at a
+---node's edge). Splitting it gives a node as long as the area along that edge
+---allows: from a split above the panel, a column of the area's full height.
+---@param node core.node
+---@param dir "left"|"right"|"up"|"down"
+---@return core.node
+function RootView:get_outer_node(node, dir)
+  local area = get_area(self, node)
+  local outer = node
+  while outer ~= area do
+    local parent = outer:get_parent_node(self.root_node)
+    if not parent or parent.type == split_kind[dir] and parent[split_side[dir]] ~= outer then
+      break
+    end
+    outer = parent
+  end
+  return outer
+end
+
+-- the node at the edge `dir` of a node's area (get_area) that moving a view
+-- there splits; for an editor node, the panel's region stays at its edge
+local function get_edge_node(self, node, dir)
+  local edge = get_area(self, node)
+  while not panel.is_region(node) and edge.type == split_kind[dir]
+    and panel.is_region(edge[split_side[dir]]) do
+    edge = edge[split_side[dir] == "a" and "b" or "a"]
+  end
+  return edge
+end
+
+---Moves a view to a new node along the edge `dir` of the editor area, as long
+---as the area (Vim's ctrl+w H/J/K/L): a column of its full height, or a row
+---of its full width, staying above the bottom panel; or of the panel, for a
+---view in it. Does nothing if its node is all of the area and it's the only view.
+---@param view core.view
+---@param dir "left"|"right"|"up"|"down"
+function RootView:move_view_to_edge(view, dir)
+  local root = self.root_node
+  local node = root:get_node_for_view(view)
+  if not node or view:is(EmptyView) then return end
+  if #node.views == 1 and get_edge_node(self, node, dir) == node then return end
+  local in_panel = node.is_panel
+  node:remove_view(root, view)
+  -- removing it may have taken its node out: where it goes, as the tree is now
+  local area_node = in_panel and panel.get_region() or self:get_last_used_node()
+  local new_node = get_edge_node(self, area_node, dir):split(dir)
+  new_node:add_view(view)
+  new_node:set_active_view(view)
+  if not new_node.is_panel then reusable.keep(view) end
+  root:update_layout()
+end
+
+
 ---@param node core.node
 ---@return core.node
 local function select_next_primary_node(node)
@@ -401,17 +466,16 @@ function RootView:on_mouse_released(button, x, y, ...)
   if self.dragged_node then
     if button == "left" then
       if self.dragged_node.dragging then
-        local node = self.root_node:get_child_overlapping_point(self.mouse.x, self.mouse.y)
+        local node, split_node, split_type = self:get_drop_target(self.mouse.x, self.mouse.y)
         local dragged_node = self.dragged_node.node
 
-        if node and not node.locked
+        if node
            -- don't do anything if dragging onto own node, with only one view
-           and (node ~= dragged_node or #node.views > 1) then
-          local split_type = node:get_split_type(self.mouse.x, self.mouse.y)
+           and (node ~= dragged_node or #node.views > 1 or split_node ~= node) then
           local view = dragged_node.views[self.dragged_node.idx]
 
           if split_type ~= "middle" and split_type ~= "tab" then -- needs splitting
-            local new_node = node:split(split_type)
+            local new_node = split_node:split(split_type)
             self.root_node:get_node_for_view(view):remove_view(self.root_node, view)
             new_node:add_view(view)
           elseif split_type == "middle" and node ~= dragged_node then -- move to other node
@@ -794,14 +858,39 @@ local function get_split_sizes(split_type, x, y, w, h)
 end
 
 
+---Where a tab dropped at (x, y) goes: the unlocked node under it, the node to
+---split (that one, or at its very edge, the outermost with that edge:
+---get_outer_node) and how (Node:get_split_type); nil if not on an unlocked node.
+---@param x number
+---@param y number
+---@return core.node? over
+---@return core.node? split_node
+---@return string? split_type
+function RootView:get_drop_target(x, y)
+  local over = self.root_node:get_child_overlapping_point(x, y)
+  if not over or over.locked then return end
+  local split_type = over:get_split_type(x, y)
+  if not split_kind[split_type] then return over, over, split_type end
+  local px, py, w, h = over.position.x, over.position.y, over.size.x, over.size.y
+  local tab_h = over:get_tab_bar_height()
+  local dist = split_type == "left" and x - px
+    or split_type == "right" and px + w - x
+    or split_type == "up" and y - py - tab_h
+    or py + h - y
+  local extent = split_kind[split_type] == "hsplit" and w or h - tab_h
+  local band = math.min(32 * SCALE, extent * 0.15)
+  if dist < band then return over, self:get_outer_node(over, split_type), split_type end
+  return over, over, split_type
+end
+
+
 function RootView:update_drag_overlay()
   if not (self.dragged_node and self.dragged_node.dragging) then return end
-  local over = self.root_node:get_child_overlapping_point(self.mouse.x, self.mouse.y)
-  if over and not over.locked then
+  local over, split_node, split_type = self:get_drop_target(self.mouse.x, self.mouse.y)
+  if over then
     local tab_h = over:get_tab_bar_height()
     local x, y = over.position.x, over.position.y
     local w, h = over.size.x, over.size.y
-    local split_type = over:get_split_type(self.mouse.x, self.mouse.y)
 
     if split_type == "tab" and (over ~= self.dragged_node.node or #over.views > 1) then
       local tab_index, tab_x, tab_y, tab_w, tab_h = over:get_drag_overlay_tab_position(self.mouse.x, self.mouse.y)
@@ -813,7 +902,12 @@ function RootView:update_drag_overlay()
       self:set_show_overlay(self.drag_overlay, false)
       self.drag_overlay_tab.last_over = over
     else
-      if (over ~= self.dragged_node.node or #over.views > 1) then
+      if split_node ~= over then
+        -- an outer split: half of the node split, tab bars and all
+        x, y = split_node.position.x, split_node.position.y
+        w, h = split_node.size.x, split_node.size.y
+        x, y, w, h = get_split_sizes(split_type, x, y, w, h)
+      elseif (over ~= self.dragged_node.node or #over.views > 1) then
         y = y + tab_h
         h = h - tab_h
         x, y, w, h = get_split_sizes(split_type, x, y, w, h)
