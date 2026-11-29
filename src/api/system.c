@@ -258,17 +258,25 @@ static int push_dialog_event(lua_State *L, SDL_Event *e) {
 
 #if defined(__linux__) && __has_include(<X11/Xlib.h>)
 static unsigned int KEYBOARD_GRAB_EVENT_TYPE = 0;
+static bool x11move_check;
+static void x11_end_stale_move(void);
 #endif
 
 static int f_poll_event(lua_State *L) {
   char buf[16];
   float mx, my;
   int w, h;
+  bool polled;
   SDL_Event e;
   SDL_Event event_plus;
 
 top:
-  if ( !SDL_PollEvent(&e) ) {
+  polled = SDL_PollEvent(&e);
+#if defined(__linux__) && __has_include(<X11/Xlib.h>)
+  /* after SDL has handled the X events this poll read */
+  if (x11move_check) { x11_end_stale_move(); }
+#endif
+  if (!polled) {
     return 0;
   }
 
@@ -985,12 +993,83 @@ static struct {
   Time last_event, owned_since;
 } x11clip;
 
+/* A press in the borderless window's title or edges has SDL ask the window
+** manager to move or resize the window (_NET_WM_MOVERESIZE), which it does until
+** the button is released, taking the pointer to get the release. A release
+** before the WM has the pointer (a quick click; a press and release that arrive
+** together, as VMware's virtual mouse sends them at times) comes to us instead,
+** where SDL drops it (it never passed the press on), and the WM keeps moving the
+** window with the button up until the next click. SDL also defers the move in a
+** window without focus until the WM marks it focused, which can come after the
+** release. So after such a press, each time SDL has handled a batch of events,
+** we end any move once the button is up: with a synthetic release on the root
+** window, for xfwm4 (it ends a move on any release it gets, but ignores the
+** cancel), then _NET_WM_MOVERESIZE_CANCEL, which EWMH asks of a client that gets
+** the release itself. Neither does anything when the WM isn't moving the window.
+** A deferred move can start on any later change of the window's WM state, so
+** then we check on each until the next press. */
+static struct {
+  Bool (*QueryPointer)(Display*, Window, Window*, Window*, int*, int*, int*, int*, unsigned int*);
+  int (*Flush)(Display*);
+  Atom moveresize, wm_state;
+  bool armed, deferred;
+} x11move;
+
+#define NET_WM_MOVERESIZE_CANCEL 11
+
+static void x11_end_stale_move(void) {
+  x11move_check = false;
+  SDL_PropertiesID props = SDL_GetWindowProperties(window_renderer.window);
+  Display *dpy = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, NULL);
+  Window win = (Window) SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+  Window root, child;
+  int rx, ry, wx, wy;
+  unsigned int mask;
+  if (!dpy || !win || !x11move.QueryPointer(dpy, win, &root, &child, &rx, &ry, &wx, &wy, &mask)) {
+    x11move.armed = false;
+    return;
+  }
+  if (mask & Button1Mask) {
+    x11move_check = true;  /* still held: look again after the next events */
+    return;
+  }
+  XEvent release = { .xbutton = { .type = ButtonRelease, .window = root, .root = root,
+    .x = rx, .y = ry, .x_root = rx, .y_root = ry, .state = Button1Mask, .button = Button1,
+    .same_screen = True } };
+  x11clip.SendEvent(dpy, root, False, ButtonReleaseMask, &release);
+  XEvent cancel = { .xclient = { .type = ClientMessage, .window = win,
+    .message_type = x11move.moveresize, .format = 32,
+    .data.l = { rx, ry, NET_WM_MOVERESIZE_CANCEL, Button1, 1 } } };
+  x11clip.SendEvent(dpy, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &cancel);
+  x11move.Flush(dpy);
+  if (!x11move.deferred) { x11move.armed = false; }
+}
+
+/* called as SDL queues each event, so in order with the X events behind them */
+static bool SDLCALL x11_move_watch(void *userdata, SDL_Event *e) {
+  if (e->type == SDL_EVENT_WINDOW_HIT_TEST) {
+    /* SDL has started the move, or deferred it if the window hasn't focus */
+    SDL_Window *window = SDL_GetWindowFromID(e->window.windowID);
+    x11move.armed = x11move_check = true;
+    x11move.deferred = window && !(SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS);
+  } else if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+    x11move.armed = x11move_check = false;
+  }
+  return true;
+}
+
 static bool x11_event_hook(void *userdata, XEvent *e) {
   if (!x11clip.clipboard) {
     x11clip.clipboard = x11clip.InternAtom(e->xany.display, "CLIPBOARD", False);
     x11clip.timestamp = x11clip.InternAtom(e->xany.display, "TIMESTAMP", False);
+    x11move.moveresize = x11clip.InternAtom(e->xany.display, "_NET_WM_MOVERESIZE", False);
+    x11move.wm_state = x11clip.InternAtom(e->xany.display, "_NET_WM_STATE", False);
   }
   switch (e->type) {
+    case PropertyNotify:
+      if (x11move.armed && x11move.deferred && e->xproperty.atom == x11move.wm_state)
+        x11move_check = true;
+      break;
     case KeyPress: case KeyRelease: x11clip.last_event = e->xkey.time; break;
     case ButtonPress: case ButtonRelease: x11clip.last_event = e->xbutton.time; break;
     case FocusOut:
@@ -1028,6 +1107,9 @@ static void x11_events_init(void) {
   x11clip.SendEvent = dlsym(lib, "XSendEvent");
   if (!x11clip.InternAtom || !x11clip.ChangeProperty || !x11clip.SendEvent) { return; }
   SDL_SetX11EventHook(x11_event_hook, NULL);
+  x11move.QueryPointer = dlsym(lib, "XQueryPointer");
+  x11move.Flush = dlsym(lib, "XFlush");
+  if (x11move.QueryPointer && x11move.Flush) { SDL_AddEventWatch(x11_move_watch, NULL); }
 }
 #endif
 
