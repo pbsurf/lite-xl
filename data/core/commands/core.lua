@@ -167,6 +167,7 @@ command.add(nil, {
       table.insert(hints, mode.prefix .. " " .. mode.text)
     end
     core.command_view:enter("Open File From Project", {
+      trim = true,
       modes = command.find_file_modes,
       placeholder = "file name, or type " .. table.concat(hints, ", "),
       multi_select = true,
@@ -202,6 +203,7 @@ command.add(nil, {
 
   ["core:new-named-doc"] = function()
     core.command_view:enter("File name", {
+      trim = true,
       submit = function(text)
         core.root_view:open_doc(core.open_doc(text))
       end
@@ -219,6 +221,7 @@ command.add(nil, {
       end
     end
     core.command_view:enter("Open File", {
+      trim = true,
       text = text,
       submit = function(text)
         local filename = system.absolute_path(common.home_expand(text))
@@ -323,6 +326,7 @@ command.add(nil, {
       text = common.home_encode(dirname) .. PATHSEP
     end
     core.command_view:enter("Change Project Folder", {
+      trim = true,
       text = text,
       submit = function(text)
         local path = common.home_expand(text)
@@ -347,6 +351,7 @@ command.add(nil, {
       text = common.home_encode(dirname) .. PATHSEP
     end
     core.command_view:enter("Open Project", {
+      trim = true,
       text = text,
       submit = function(text)
         local path = common.home_expand(text)
@@ -367,6 +372,7 @@ command.add(nil, {
 
   ["core:add-directory"] = function()
     core.command_view:enter("Add Directory", {
+      trim = true,
       submit = function(text)
         text = common.home_expand(text)
         local path_stat, err = system.get_file_info(text)
@@ -390,6 +396,7 @@ command.add(nil, {
       dir_list[n - i + 1] = core.project_directories[i].name
     end
     core.command_view:enter("Remove Directory", {
+      trim = true,
       submit = function(text, item)
         text = common.home_expand(item and item.text or text)
         if not core.remove_project_directory(text) then

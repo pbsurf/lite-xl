@@ -629,6 +629,7 @@ local commands = {
       return
     end
     core.command_view:enter("Rename", {
+      trim = true,
       text = old_filename,
       submit = function(filename)
         local old_abs_filename = dv.doc.abs_filename

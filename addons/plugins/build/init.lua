@@ -585,6 +585,7 @@ end
 local function edit_binary()
   local arguments = get_arguments_text()
   core.command_view:enter("Set Target Binary", {
+    trim = true,
     text = get_binary_text() .. (arguments ~= "" and " " .. arguments or ""),
     submit = function(text)
       local i = text:find(" ")

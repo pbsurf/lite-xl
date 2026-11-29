@@ -5,6 +5,7 @@ local common = require "core.common"
 command.add(nil, {
   ["files:create-directory"] = function()
     core.command_view:enter("New directory name", {
+      trim = true,
       submit = function(text)
         local success, err, path = common.mkdirp(text)
         if not success then

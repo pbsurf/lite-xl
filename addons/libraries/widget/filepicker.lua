@@ -276,6 +276,7 @@ end
 ---@param self widget.filepicker
 local function show_file_picker(self)
   core.command_view:enter("Choose File", {
+    trim = true,
     text = self:get_relative_path(),
     submit = function(text)
       ---@type string
@@ -333,6 +334,7 @@ end
 ---@param self widget.filepicker
 local function show_dir_picker(self)
   core.command_view:enter("Choose Directory", {
+    trim = true,
     text = self:get_relative_path(),
     submit = function(text)
       local path = common.home_expand(text)

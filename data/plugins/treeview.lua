@@ -891,6 +891,7 @@ command.add(
     local old_filename = item.filename
     local old_abs_filename = item.abs_filename
     core.command_view:enter("Rename", {
+      trim = true,
       text = old_filename,
       submit = function(filename)
         local abs_filename = filename
@@ -928,6 +929,7 @@ command.add(
       end
     end
     core.command_view:enter("Filename", {
+      trim = true,
       text = text,
       submit = function(filename)
         local doc_filename = item.dir_name .. PATHSEP .. filename
@@ -955,6 +957,7 @@ command.add(
       end
     end
     core.command_view:enter("Folder Name", {
+      trim = true,
       text = text,
       submit = function(filename)
         local dir_path = item.dir_name .. PATHSEP .. filename

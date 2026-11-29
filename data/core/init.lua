@@ -1158,6 +1158,7 @@ function core.save_doc_as(doc, on_saved)
     text = core.normalize_to_project_dir(common.dirname(last_doc.abs_filename)) .. PATHSEP
   end
   core.command_view:enter("Save As", {
+    trim = true,
     text = text,
     submit = function(filename)
       core.save_doc(doc, common.home_expand(filename), on_saved)

@@ -43,6 +43,8 @@ local noop = function() end
 ---@field typeahead boolean
 ---@field wrap boolean
 ---@field placeholder string? dim text shown while the input is empty
+---@field trim boolean? submit, validate and suggest get the text without leading
+---and trailing whitespace (for paths and names, where it's never meant)
 ---@field modes core.commandview.mode[]? prefixes that switch to other commands
 ---@field multi_select boolean? tab marks or unmarks the selected suggestion and
 ---selects the one below it, towards the input (shift+tab the one above), as fzf
@@ -161,6 +163,13 @@ function CommandView:get_text()
 end
 
 
+---The text submit, validate and suggest get: get_text's, trimmed with state.trim.
+function CommandView:get_state_text()
+  local text = self:get_text()
+  return self.state.trim and text:match("^%s*(.-)%s*$") or text
+end
+
+
 function CommandView:set_text(text, select)
   self.last_text = text
   local prefix = self:get_prefix()
@@ -246,7 +255,7 @@ function CommandView:move_suggestion_idx(dir, keep_text)
       self:complete()
     end
     self.last_change_id = self.doc:get_change_id()
-    self.state.suggest(self:get_text())
+    self.state.suggest(self:get_state_text())
   end
 
   self.suggestions_offset = get_suggestions_offset()
@@ -300,7 +309,7 @@ end
 
 function CommandView:submit()
   local suggestion = self.suggestions[self.suggestion_idx]
-  local text = self:get_text()
+  local text = self:get_state_text()
   if self.state.validate(text, suggestion) then
     local submit, marked = self.state.submit, self.state.marked
     self:exit(true)
@@ -396,7 +405,7 @@ end
 
 
 function CommandView:update_suggestions()
-  local t = self.state.suggest(self:get_text()) or {}
+  local t = self.state.suggest(self:get_state_text()) or {}
   local res = {}
   for i, item in ipairs(t) do
     if type(item) == "string" then
