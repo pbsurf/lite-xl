@@ -162,7 +162,7 @@ function CommitList:load(root, path, keep)
   if not keep then
     self.commits = {}
     self.selected_idx, self.hovered_idx = 0, 0
-    self.scroll.y, self.scroll.to.y = 0, 0
+    self.scroll.x, self.scroll.y, self.scroll.to.x, self.scroll.to.y = 0, 0, 0, 0
   end
   local commits = keep and {} or self.commits
   self.error = nil
@@ -424,6 +424,36 @@ function CommitList:on_mouse_left()
 end
 
 
+-- the widths of the columns before the subject: hash, date, author
+local function column_widths()
+  return style.code_font:get_width("00000000"),
+    style.font:get_width("0000-00-00 00:00"), math.floor(140 * SCALE)
+end
+
+-- the width of a commit's refs and subject, after the columns
+local function tail_width(c)
+  local w = style.font:get_width(c.subject)
+  if c.refs then
+    w = w + style.font:get_width("(" .. c.refs .. ")") + style.padding.x / 2
+  end
+  return w
+end
+
+-- as wide as the widest row: each commit measured once (again with another font)
+function CommitList:get_h_scrollable_size()
+  local m = self.measured
+  if not m or m.commits ~= self.commits or m.font ~= style.font then
+    m = { commits = self.commits, font = style.font, n = 0, w = 0 }
+    self.measured = m
+  end
+  for i = m.n + 1, #self.commits do
+    m.w = math.max(m.w, tail_width(self.commits[i]))
+  end
+  m.n = #self.commits
+  local hash_w, date_w, author_w = column_widths()
+  return hash_w + date_w + author_w + m.w + 5 * style.padding.x
+end
+
 local function draw_clipped(font, color, text, x, y, w, h)
   core.push_clip_rect(x, y, w, h)
   common.draw_text(font, color, text, "left", x, y, 0, h)
@@ -444,9 +474,7 @@ function CommitList:draw()
     return
   end
   core.push_clip_rect(self.position.x, self.position.y, self.size.x, self.size.y)
-  local hash_w = style.code_font:get_width("00000000")
-  local date_w = style.font:get_width("0000-00-00 00:00")
-  local author_w = math.floor(140 * SCALE)
+  local hash_w, date_w, author_w = column_widths()
   local first = math.max(1, math.floor((self.position.y - oy) / lh) + 1)
   local last = math.min(#self.commits, first + math.ceil(self.size.y / lh))
   for i = first, last do
