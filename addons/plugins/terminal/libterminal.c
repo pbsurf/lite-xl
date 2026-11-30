@@ -446,6 +446,20 @@ typedef enum terminal_escape_type_e {
 
 static int translate_charset(charset_e charset, int codepoint);
 
+// Line feed: down a line, the region scrolling when the cursor is at its bottom
+// margin; below the region, down to the screen's last line, where it stops (as
+// in xterm). Returns 1 if it scrolled.
+static int terminal_line_feed(terminal_t* terminal) {
+  view_t* view = &terminal->views[terminal->current_view];
+  if (view->cursor_y == terminal_region_end(terminal) - 1) {
+    terminal_shift_buffer(terminal);
+    return 1;
+  }
+  if (view->cursor_y < terminal->lines - 1)
+    ++view->cursor_y;
+  return 0;
+}
+
 // Writes a printable character at the cursor and moves it on. The cursor is left
 // past the last column after writing there: the next character wraps (xterm's
 // pending wrap), unless a move or an edit puts the cursor back first.
@@ -455,7 +469,6 @@ static int translate_charset(charset_e charset, int codepoint);
 // stay where the program counts them.
 static void terminal_put_char(terminal_t* terminal, unsigned int codepoint, int* total_shifts) {
   view_t* view = &terminal->views[terminal->current_view];
-  int end = (view->scrolling_region_end == -1 ? terminal->lines : view->scrolling_region_end);
   codepoint = translate_charset(view->charset, codepoint);
   int width = min(codepoint_width(codepoint), terminal->columns);
   if (width == 0)
@@ -463,12 +476,7 @@ static void terminal_put_char(terminal_t* terminal, unsigned int codepoint, int*
   if (view->cursor_x + width > terminal->columns) {
     view->overflows[view->cursor_y] = 1;
     view->cursor_x = 0;
-    if (view->cursor_y < (end - 1))
-      ++view->cursor_y;
-    else {
-      terminal_shift_buffer(terminal);
-      ++*total_shifts;
-    }
+    *total_shifts += terminal_line_feed(terminal);
   }
   buffer_char_t* row = &view->buffer[view->cursor_y * terminal->columns];
   int x = view->cursor_x;
@@ -526,24 +534,33 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
         for (int i = view->cursor_x; i < min(view->cursor_x + length, terminal->columns); ++i)
           view->buffer[terminal->columns * view->cursor_y + i].codepoint = ' ';
       } break;
-      case 'A': view->cursor_y = max(view->cursor_y - max(parse_number(&seq[2], 1), 1), 0);     break;
-      case 'B': view->cursor_y = min(view->cursor_y + max(parse_number(&seq[2], 1), 1), terminal->lines - 1); break;
+      // moving up or down stops at the scrolling region's margin when the
+      // cursor is in the region, as in xterm
+      case 'A':
+      case 'F': {
+        int top = view->cursor_y >= terminal_region_top(terminal) ? terminal_region_top(terminal) : 0;
+        view->cursor_y = max(view->cursor_y - max(parse_number(&seq[2], 1), 1), top);
+        if (seq[seq_end] == 'F')
+          view->cursor_x = 0;
+      } break;
+      case 'B':
+      case 'E': {
+        int bottom = view->cursor_y < end ? end - 1 : terminal->lines - 1;
+        view->cursor_y = min(view->cursor_y + max(parse_number(&seq[2], 1), 1), bottom);
+        if (seq[seq_end] == 'E')
+          view->cursor_x = 0;
+      } break;
       case 'C': view->cursor_x = min(view->cursor_x + max(parse_number(&seq[2], 1), 1), terminal->columns - 1); break;
       case 'D': view->cursor_x = max(view->cursor_x - max(parse_number(&seq[2], 1), 1), 0); break;
-      case 'E': view->cursor_y = min(view->cursor_y + max(parse_number(&seq[2], 1), 1), terminal->lines - 1); view->cursor_x = 0; break;
-      case 'F': view->cursor_y = max(view->cursor_y - max(parse_number(&seq[2], 1), 1), 0); view->cursor_x = 0; break;
       case 'G': view->cursor_x = min(max(max(parse_number(&seq[2], 1), 1) - 1, 0), terminal->columns - 1); break;
       case 'f':
       case 'H': {
         int semicolon = -1;
         for (semicolon = 2; semicolon < seq_end && seq[semicolon] != ';'; ++semicolon);
-        if (seq[semicolon] != ';') {
-          view->cursor_x = 0;
-          view->cursor_y = 0;
-        } else {
-          view->cursor_y = max(min(parse_number(&seq[2], 1) - 1, terminal->lines - 1), 0);
-          view->cursor_x = max(min(parse_number(&seq[semicolon+1], 1) - 1, terminal->columns - 1), 0);
-        }
+        // either parameter may be left out: CSI 5 H is row 5, column 1
+        view->cursor_y = max(min(parse_number(&seq[2], 1) - 1, terminal->lines - 1), 0);
+        view->cursor_x = seq[semicolon] != ';' ? 0 :
+          max(min(parse_number(&seq[semicolon+1], 1) - 1, terminal->columns - 1), 0);
       } break;
       case 'J': {
         switch (seq[2]) {
@@ -830,15 +847,26 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
         } else
           unhandled = 1;
       } break;
+      // DECSTBM: either margin may be left out (or 0), CSI r resetting both; the
+      // whole screen as the region is none, so lines scroll into the scrollback.
+      // An empty region is ignored, as by xterm.
       case 'r': {
+        if (seq[2] == '?') { // xterm's restore of private modes
+          unhandled = 1;
+          break;
+        }
         int semicolon = -1;
         for (semicolon = 2; semicolon < seq_end && seq[semicolon] != ';'; ++semicolon);
+        int top = max(parse_number(&seq[2], 1), 1);
+        int bottom = seq[semicolon] == ';' ? parse_number(&seq[semicolon+1], 0) : 0;
+        bottom = min(bottom > 0 ? bottom : terminal->lines, terminal->lines);
+        if (top >= bottom)
+          break;
+        int whole = top == 1 && bottom == terminal->lines;
+        view->scrolling_region_start = whole ? -1 : top - 1;
+        view->scrolling_region_end = whole ? -1 : bottom;
         view->cursor_x = 0;
         view->cursor_y = 0;
-        if (seq[semicolon] == ';') {
-          view->scrolling_region_start = min(max(parse_number(&seq[2], 1) - 1, 0), terminal->lines - 1);
-          view->scrolling_region_end = min(max(parse_number(&seq[semicolon+1], 1), 0), terminal->lines);
-        }
       } break;
       default: unhandled = 1; break;
     }
@@ -873,10 +901,7 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
       // index (and next line): down a line, scrolling at the region's bottom
       case 'D':
       case 'E':
-        if (view->cursor_y == end - 1)
-          terminal_shift_buffer(terminal);
-        else
-          view->cursor_y = min(view->cursor_y + 1, terminal->lines - 1);
+        terminal_line_feed(terminal);
         if (seq[1] == 'E')
           view->cursor_x = 0;
       break;
@@ -1039,7 +1064,6 @@ static int terminal_output(terminal_t* terminal, const char* str, int len) {
       }
       ++offset;
     } else {
-      int end = (view->scrolling_region_end == -1 ? terminal->lines : view->scrolling_region_end);
       offset += utf8_to_codepoint(&str[offset], &codepoint);
       if (codepoint != '\033')
         view->last_graphical_character = 0;
@@ -1061,19 +1085,13 @@ static int terminal_output(terminal_t* terminal, const char* str, int len) {
         case '\t': {
           view->cursor_x = (view->cursor_x + view->tab_size) - ((view->cursor_x + view->tab_size) % view->tab_size);
         } break;
-        case '\n': {
-          view->cursor_x = min(view->cursor_x, terminal->columns - 1);
-          // So that we can copy text blocks properly.
-          if (view->cursor_y < (end - 1))
-            ++view->cursor_y;
-          else {
-            terminal_shift_buffer(terminal);
-            ++total_shifts;
-          }
-        } break;
+        // line feed; vertical tab and form feed are the same, as in xterm
+        case '\n':
         case 0x0B:
-        case 0x0C:
-        break;
+        case 0x0C: {
+          view->cursor_x = min(view->cursor_x, terminal->columns - 1);
+          total_shifts += terminal_line_feed(terminal);
+        } break;
         case '\r': {
           view->cursor_x = 0;
         } break;
@@ -1349,10 +1367,8 @@ static void terminal_resize(terminal_t* terminal, int columns, int lines) {
     terminal->views[i].buffer = buffer;
     terminal->views[i].cursor_x = min(terminal->views[i].cursor_x, columns - 1);
     terminal->views[i].cursor_y = min(terminal->views[i].cursor_y, lines - 1);
-    if (terminal->views[i].scrolling_region_end != -1 || terminal->views[i].scrolling_region_end != -1) {
-      terminal->views[i].scrolling_region_start = min(terminal->views[i].scrolling_region_start, lines - 1);
-      terminal->views[i].scrolling_region_end = min(terminal->views[i].scrolling_region_end, lines);
-    }
+    // as xterm and tmux do, a resize resets the scrolling region to the whole screen
+    terminal->views[i].scrolling_region_start = terminal->views[i].scrolling_region_end = -1;
     terminal->views[i].overflows = overflows;
   }
   terminal->columns = columns;
