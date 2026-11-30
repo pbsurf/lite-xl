@@ -624,7 +624,12 @@ function DocView:update()
   local line1, col1, line2, col2 = self.doc:get_selection()
   if (line1 ~= self.last_line1 or col1 ~= self.last_col1 or
       line2 ~= self.last_line2 or col2 ~= self.last_col2) and self.size.x > 0 then
-    if core.active_view == self and not ime.editing then
+    -- focus in the attachment of our node (search_ui's find pane) is focus
+    -- here too: follow the selection it moves
+    local node = core.active_view ~= self and core.root_view
+      and core.root_view.root_node:get_node_for_attachment(core.active_view)
+    if (core.active_view == self or (node and node.active_view == self))
+        and not ime.editing then
       self:scroll_to_make_visible(line1, col1)
     end
     core.blink_reset()
