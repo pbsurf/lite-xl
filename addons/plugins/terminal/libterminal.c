@@ -572,14 +572,14 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
             // an erased line end doesn't wrap: copied text gets its newline back
             memset(view->overflows, 0, sizeof(int) * view->cursor_y);
           break;
+          // the scrollback only, the screen kept (xterm's)
           case '3':
             terminal_clear_scrollback_buffer(terminal);
-            // intentional fallthrough
+          break;
+          // the whole screen; the cursor stays where it is
           case '2':
             memset(view->buffer, 0, sizeof(buffer_char_t) * (terminal->columns * terminal->lines));
             memset(view->overflows, 0, sizeof(int) * terminal->lines);
-            view->cursor_x = 0;
-            view->cursor_y = 0;
           break;
           default:
             for (int y = view->cursor_y; y < terminal->lines; ++y) {
