@@ -216,6 +216,7 @@ typedef struct {
   int origin_mode;                                   // DECOM (CSI ? 6 h): rows count from the region's top
   char name[LIBTERMINAL_NAME_MAX];                   // Window name, set with OS command.
   char buffered_sequence[LIBTERMINAL_CHUNK_SIZE];
+  int sequence_overflow;                             // The OS command buffered was too long.
   int output_ended;                                  // The pty's output ended (the shell exited).
   int has_exited, exit_code, exit_signal;            // The child's status once reaped (-1: none).
   long long lines_scrolled;                          // Lines ever scrolled off the top into the scrollback.
@@ -1080,11 +1081,43 @@ static int terminal_output(terminal_t* terminal, const char* str, int len) {
   terminal_escape_type_e escape_type = parse_partial_sequence(terminal->buffered_sequence, buffered_sequence_index, &fixed_width);
   while (offset < len) {
     if (escape_type != ESCAPE_TYPE_NONE) {
-      terminal->buffered_sequence[buffered_sequence_index++] = str[offset];
+      if (escape_type == ESCAPE_TYPE_OS) {
+        // ends with BEL or ST (ESC backslash), seen as they come: either may be in the
+        // next chunk. Too long for the buffer, its last byte is overwritten
+        // (keeping an ESC there for ST) and the sequence is ignored.
+        char c = str[offset];
+        int end = 0;
+        if (c == '\a') {
+          end = 1;
+        } else if (c == '\\' && terminal->buffered_sequence[buffered_sequence_index - 1] == 0x1B) {
+          --buffered_sequence_index;
+          end = 1;
+        } else if (buffered_sequence_index < (int)sizeof(terminal->buffered_sequence) - 1) {
+          terminal->buffered_sequence[buffered_sequence_index++] = c;
+        } else {
+          terminal->buffered_sequence[buffered_sequence_index - 1] = c;
+          terminal->sequence_overflow = 1;
+        }
+        if (end) {
+          terminal->buffered_sequence[buffered_sequence_index] = 0;
+          if (!terminal->sequence_overflow)
+            terminal_escape_sequence(terminal, escape_type, terminal->buffered_sequence);
+          terminal->sequence_overflow = 0;
+          view->last_graphical_character = 0;
+          view = &terminal->views[terminal->current_view];
+          buffered_sequence_index = 0;
+          terminal->buffered_sequence[0] = 0;
+          escape_type = ESCAPE_TYPE_NONE;
+        }
+        ++offset;
+        continue;
+      }
+      // other sequences are short: one too long for the buffer is cut off
+      if (buffered_sequence_index < (int)sizeof(terminal->buffered_sequence) - 2)
+        terminal->buffered_sequence[buffered_sequence_index++] = str[offset];
       escape_type = parse_partial_sequence(terminal->buffered_sequence, buffered_sequence_index, &fixed_width);
       if (
         (escape_type == ESCAPE_TYPE_CSI && buffered_sequence_index > 2 && str[offset] >= 0x40 && str[offset] <= 0x7E) ||
-        (escape_type == ESCAPE_TYPE_OS && ((offset < len - 1 && (str[offset+1] == '\a') || (offset < len - 2 && str[offset+1] == 0x1B && str[offset+2] == 0x5C)))) ||
         (escape_type == ESCAPE_TYPE_UNKNOWN && str[offset] == 0x1B) ||
         (escape_type == ESCAPE_TYPE_FIXED_WIDTH && buffered_sequence_index == fixed_width || str[offset] == 0x1B)
       ) {
@@ -1094,10 +1127,7 @@ static int terminal_output(terminal_t* terminal, const char* str, int len) {
         view = &terminal->views[terminal->current_view];
         buffered_sequence_index = 0;
         terminal->buffered_sequence[0] = 0;
-        if (escape_type == ESCAPE_TYPE_OS) {
-          escape_type = ESCAPE_TYPE_NONE;
-          offset += str[offset+1] == 0x1B ? 2 : 1;
-        } else if (str[offset] == 0x1B && (escape_type == ESCAPE_TYPE_UNKNOWN || escape_type == ESCAPE_TYPE_FIXED_WIDTH)) {
+        if (str[offset] == 0x1B && (escape_type == ESCAPE_TYPE_UNKNOWN || escape_type == ESCAPE_TYPE_FIXED_WIDTH)) {
           escape_type = ESCAPE_TYPE_OPEN;
           terminal->buffered_sequence[buffered_sequence_index++] = str[offset];
         } else {
