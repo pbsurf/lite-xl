@@ -1081,7 +1081,9 @@ function BuildView:on_mouse_left()
 end
 
 function BuildView:on_mouse_pressed(button, x, y, clicks)
-  self.pressed_message = button == "left" and clicks == 1 and self.hovered_message or nil
+  -- not a ctrl+click, which opens the link under the mouse
+  self.pressed_message = button == "left" and clicks == 1 and not keymap.modkeys["ctrl"]
+    and self.hovered_message or nil
   return BuildView.super.on_mouse_pressed(self, button, x, y, clicks)
 end
 

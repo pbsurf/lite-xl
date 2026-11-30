@@ -385,6 +385,104 @@ function TerminalView:get_cwd()
   return pid and system.absolute_path("/proc/" .. pid .. "/cwd") or self.cwd
 end
 
+
+-- Links, opened by ctrl+click: hyperlinks programs mark (OSC 8), and URLs, DOIs
+-- and existing files' paths (path:line:col) in the text, found by the openurl
+-- plugin if it's there. A link wrapped over rows is one.
+
+local function get_openurl()
+  if config.plugins.openurl == false then return nil end
+  local ok, openurl = pcall(require, "plugins.openurl")
+  return ok and type(openurl) == "table" and openurl.link_at and openurl or nil
+end
+
+---The link at a cell (col from 0, and row as terminal:lines() numbers them), if
+---any: { uri = (a hyperlink's) or link = (openurl's), ranges = { { row, col1,
+---col2 (exclusive) }... } (what it spans, by row) }.
+function TerminalView:link_at(col, row)
+  if not self.terminal then return nil end
+  local key = table.concat({ col, row, self.output_count or 0, self.lines }, ":")
+  if self.link_cache and self.link_cache.key == key then return self.link_cache.link end
+  local link
+  local uri, col1, col2 = self.terminal:link(col, row)
+  if uri then
+    link = { uri = uri, ranges = { { row, col1, col2 } } }
+  else
+    local openurl = get_openurl()
+    local _, total = self.terminal:scrollback()
+    -- rows around it, for a line wrapped over them
+    local margin = 20
+    local doc = openurl and search.snapshot(self, math.max(row - margin, -total),
+      math.min(row + margin, self.lines - 1))
+    local segment = doc and doc.row_segment[row]
+    if segment and col < segment.chars then
+      local line, byte = doc:from_row_col(row, col)
+      local cwd = self:get_cwd()
+      local dirs = { cwd or core.project_dir }
+      for _, dir in ipairs(core.project_directories) do table.insert(dirs, dir.name) end
+      local found = openurl.link_at(doc.lines[line], byte, dirs)
+      if found then
+        link = { link = found, dir = cwd, ranges = {} }
+        local row1, c1 = doc:to_row_col(line, found.start)
+        local row2, c2 = doc:to_row_col(line, found.stop + 1, true)
+        for r = row1, row2 do
+          table.insert(link.ranges, { r, r == row1 and c1 or 0,
+            r == row2 and c2 or doc.row_segment[r].chars })
+        end
+      end
+    end
+  end
+  self.link_cache = { key = key, link = link }
+  return link
+end
+
+---The link at a point of the view, if any.
+function TerminalView:link_at_point(x, y)
+  if not self.terminal or self:scrollbar_overlaps_point(x, y) then return nil end
+  local col, row = self:convert_coordinates(x, y)
+  if row >= self.lines then return nil end
+  return self:link_at(col, row - self.terminal:scrollback())
+end
+
+-- this machine's name, as file:// URIs have it (ls --hyperlink); false if unknown
+local hostname
+
+-- a file:// URI's path, if it's on this machine (no host, localhost, or its name)
+local function file_uri_path(uri)
+  local host, path = uri:match("^file://([^/]*)(/.*)$")
+  if not path then return nil end
+  if host ~= "" and host ~= "localhost" then
+    if hostname == nil then
+      local file = io.open("/etc/hostname")
+      hostname = file and file:read("l") or os.getenv("COMPUTERNAME") or false
+      if file then file:close() end
+    end
+    if not hostname or host:lower() ~= hostname:lower() then return nil end
+  end
+  path = path:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)
+  if PLATFORM == "Windows" then path = path:gsub("^/(%a:)", "%1"):gsub("/", "\\") end
+  return path
+end
+
+---Opens a link: files in the editor, the rest in the browser.
+function TerminalView:open_link(link)
+  local openurl = get_openurl()
+  if link.link then
+    openurl.open(link.link, link.dir)
+    return
+  end
+  local path = file_uri_path(link.uri)
+  local info = path and system.get_file_info(path)
+  if info and info.type == "file" then
+    if openurl then openurl.open_file(path) else core.root_view:open_doc(core.open_doc(path)) end
+  elseif openurl then
+    openurl.launch(link.uri)
+  else
+    local ok, err = system.open_url(link.uri)
+    if not ok then core.error("Can't open %s: %s", link.uri, err) end
+  end
+end
+
 ---Options are config.plugins.terminal, overridden by the profile (options.profile,
 ---else the configured one; none if options.shell is given, as for the build
 ---plugin's "DUMMY" view), overridden by options; environment is merged at each
@@ -567,6 +665,7 @@ function TerminalView:update()
          or self.v_scrollbar.hovering.track then
         self.cursor = "arrow"
       end
+      if self.link_hover_shown then self.cursor = "hand" end
       if (core.active_view == self and not self.focused) or (core.active_view ~= self and self.focused) then
         self.focused = core.active_view == self
         self.modified_since_last_focus = false
@@ -761,8 +860,31 @@ function TerminalView:draw()
       end
       y = y + lh
     end
+    self:draw_link_hover()
   end
   TerminalView.super.draw_scrollbar(self)
+end
+
+-- the link ctrl+click would open, under the mouse while ctrl is held: underlined,
+-- with a hand for the mouse cursor
+function TerminalView:draw_link_hover()
+  local m = self.mouse_hover
+  local link = m and keymap.modkeys["ctrl"] and not self.pressing and self:link_at_point(m.x, m.y)
+  self.link_hover_shown = link and true or false
+  if not link then return end
+  local padding_x, padding_y = self:get_padding()
+  local w, lh = self.options.font:get_width(" "), self:get_line_height()
+  local thickness = math.max(1, math.floor(SCALE + 0.5))
+  local text_bottom = math.floor((lh - self.options.font:get_height()) / 2) + self.options.font:get_height()
+  local scrollback = self.terminal:scrollback()
+  for _, range in ipairs(link.ranges) do
+    local screen_row = range[1] + scrollback
+    if screen_row >= 0 and screen_row < self.lines then
+      local x = self.position.x + padding_x + range[2] * w
+      local y = self.position.y + padding_y + screen_row * lh + text_bottom - thickness
+      renderer.draw_rect(x, y, (range[3] - range[2]) * w, thickness, self.options.text)
+    end
+  end
 end
 
 -- the search_ui plugin's Highlight All: the matches on screen, as lists of
@@ -843,6 +965,11 @@ function TerminalView:on_mouse_pressed(button, x, y, clicks)
     end
     return true
   end
+  -- ctrl+click on a link opens it (terminal:open-link-at-mouse): not a click
+  -- for the program, nor the start of a selection
+  if button == "left" and keymap.modkeys["ctrl"] and self:link_at_point(x, y) then
+    return false
+  end
   if button == "left" then
     local col, row, col_approx = self:convert_coordinates(x, y)
     local inverted = config.plugins.terminal.inversion_key and keymap.modkeys[config.plugins.terminal.inversion_key]
@@ -873,6 +1000,11 @@ function TerminalView:on_mouse_pressed(button, x, y, clicks)
   end
 end
 
+function TerminalView:on_mouse_left()
+  TerminalView.super.on_mouse_left(self)
+  self.mouse_hover = nil
+end
+
 function TerminalView:on_mouse_moved(x, y, dx, dy)
   local result = self.v_scrollbar:on_mouse_moved(x, y, dx, dy)
   if result then
@@ -883,6 +1015,7 @@ function TerminalView:on_mouse_moved(x, y, dx, dy)
   end
   self.mouse_x = x
   self.mouse_y = y
+  self.mouse_hover = { x = x, y = y }
   -- motion to the program, by cell: while the button pressed in it is held
   -- (button-event tracking: a drag, e.g. selecting in a full-screen program),
   -- or always (any-event)
@@ -1249,6 +1382,16 @@ end, {
   end
 })
 
+command.add(function(x, y)
+  local view = core.active_view
+  if not (x and y and view:extends(TerminalView)) then return false end
+  local link = view:link_at_point(x, y)
+  return link ~= nil, view, link
+end, {
+  ["terminal:open-link-at-mouse"] = function(view, link) view:open_link(link) end,
+})
+command.hidden["terminal:open-link-at-mouse"] = true
+
 -- The panel's terminal (core.terminal_view): a tab in the bottom panel
 -- (core.panel), shown and hidden by alt+t and shift+alt+t, its shell running on
 -- while it's hidden; made when first shown.
@@ -1435,6 +1578,7 @@ core.status_view:add_item({
 
 -- add in the terminal metacommands not related to actually sending things to the temrinal first
 keymap.add({
+  ["ctrl+1lclick"] = "terminal:open-link-at-mouse",
   ["ctrl+shift+`"] = "terminal:open-tab",
   ["ctrl+alt+shift+`"] = "terminal:open-tab-with-profile",
   ["alt+t"]  = "terminal:swap-focus",
