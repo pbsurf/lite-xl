@@ -396,9 +396,38 @@ local function get_openurl()
   return ok and type(openurl) == "table" and openurl.link_at and openurl or nil
 end
 
+-- this machine's name, as file:// URIs have it (ls --hyperlink); false if unknown
+local hostname
+
+-- a file:// URI's path, if it's on this machine (no host, localhost, or its name)
+local function file_uri_path(uri)
+  local host, path = uri:match("^file://([^/]*)(/.*)$")
+  if not path then return nil end
+  if host ~= "" and host ~= "localhost" then
+    if hostname == nil then
+      local file = io.open("/etc/hostname")
+      hostname = file and file:read("l") or os.getenv("COMPUTERNAME") or false
+      if file then file:close() end
+    end
+    if not hostname or host:lower() ~= hostname:lower() then return nil end
+  end
+  path = path:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)
+  if PLATFORM == "Windows" then path = path:gsub("^/(%a:)", "%1"):gsub("/", "\\") end
+  return path
+end
+
+-- an OSC 8 hyperlink as an openurl link: a file on this machine is a path
+local function uri_link(uri)
+  local path = file_uri_path(uri)
+  local info = path and system.get_file_info(path)
+  if info and info.type == "file" then return { kind = "path", target = path } end
+  return { kind = "url", target = uri }
+end
+
 ---The link at a cell (col from 0, and row as terminal:lines() numbers them), if
----any: { uri = (a hyperlink's) or link = (openurl's), ranges = { { row, col1,
----col2 (exclusive) }... } (what it spans, by row) }.
+---any: { uri = (a hyperlink's, if it is one), link = (as openurl has links;
+---nil without openurl), dir = (where its path was found), ranges = { { row,
+---col1, col2 (exclusive) }... } (what it spans, by row) }.
 function TerminalView:link_at(col, row)
   if not self.terminal then return nil end
   local key = table.concat({ col, row, self.output_count or 0, self.lines }, ":")
@@ -406,7 +435,7 @@ function TerminalView:link_at(col, row)
   local link
   local uri, col1, col2 = self.terminal:link(col, row)
   if uri then
-    link = { uri = uri, ranges = { { row, col1, col2 } } }
+    link = { uri = uri, link = get_openurl() and uri_link(uri), ranges = { { row, col1, col2 } } }
   else
     local openurl = get_openurl()
     local _, total = self.terminal:scrollback()
@@ -444,39 +473,19 @@ function TerminalView:link_at_point(x, y)
   return self:link_at(col, row - self.terminal:scrollback())
 end
 
--- this machine's name, as file:// URIs have it (ls --hyperlink); false if unknown
-local hostname
-
--- a file:// URI's path, if it's on this machine (no host, localhost, or its name)
-local function file_uri_path(uri)
-  local host, path = uri:match("^file://([^/]*)(/.*)$")
-  if not path then return nil end
-  if host ~= "" and host ~= "localhost" then
-    if hostname == nil then
-      local file = io.open("/etc/hostname")
-      hostname = file and file:read("l") or os.getenv("COMPUTERNAME") or false
-      if file then file:close() end
-    end
-    if not hostname or host:lower() ~= hostname:lower() then return nil end
-  end
-  path = path:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)
-  if PLATFORM == "Windows" then path = path:gsub("^/(%a:)", "%1"):gsub("/", "\\") end
-  return path
-end
-
----Opens a link: files in the editor, the rest in the browser.
+---Opens a link as openurl does: text files in the editor, the rest in the
+---system's programs. Without openurl (only hyperlinks are links then), files in
+---the editor.
 function TerminalView:open_link(link)
   local openurl = get_openurl()
-  if link.link then
+  if openurl and link.link then
     openurl.open(link.link, link.dir)
     return
   end
   local path = file_uri_path(link.uri)
   local info = path and system.get_file_info(path)
   if info and info.type == "file" then
-    if openurl then openurl.open_file(path) else core.root_view:open_doc(core.open_doc(path)) end
-  elseif openurl then
-    openurl.launch(link.uri)
+    core.root_view:open_doc(core.open_doc(path))
   else
     local ok, err = system.open_url(link.uri)
     if not ok then core.error("Can't open %s: %s", link.uri, err) end
@@ -1516,9 +1525,12 @@ if config.plugins.contextmenu ~= false then
   if ok and contextmenu then
     contextmenu:register(function()
       return core.active_view:extends(TerminalView) and core.active_view.terminal ~= nil
-    end, function()
+    end, function(x, y)
+      -- first, a link's (openurl's rows: Open, Copy...)
+      local view, openurl = core.active_view, get_openurl()
+      local link = openurl and x and y and view:link_at_point(x, y)
+      local rows = link and link.link and openurl.menu_items(link.link, link.dir) or {}
       -- Copy only with a selection, Paste only while the program takes input
-      local rows = {}
       for _, row in ipairs({
         { text = "Copy", command = "terminal:copy" },
         { text = "Paste", command = "terminal:paste" },
@@ -1527,7 +1539,7 @@ if config.plugins.contextmenu ~= false then
         { text = "Clear", command = "terminal:clear" },
       }) do
         if row == ContextMenu.DIVIDER then
-          if #rows > 0 then table.insert(rows, row) end
+          if #rows > 0 and rows[#rows] ~= row then table.insert(rows, row) end
         elseif command.is_valid(row.command) then
           row.info = keymap.get_binding(row.command)
           table.insert(rows, row)
