@@ -4,6 +4,8 @@
 -- with :line[:col]) in the editor. Links can be underlined; paths are underlined
 -- only under the mouse while ctrl is held. "Search Web" in the context menu
 -- searches for the selection. Ported from a SciTE script (url.lua).
+--
+-- Other views find and open links with the module this returns (the terminal's).
 local core = require "core"
 local common = require "core.common"
 local config = require "core.config"
@@ -128,19 +130,15 @@ end
 -- characters of file paths; a path is a run of them with a '/' or a '.' in it
 local PATH_CHAR = "[%w_%-%.~+@/]"
 
--- the path of an existing file, relative to the doc's directory, a project
--- directory, or absolute (or ~/)
-local function resolve_path(doc, name)
+-- the path of an existing file, absolute (or ~/) or relative to one of dirs
+local function resolve_path(dirs, name)
   name = common.home_expand(name)
   local candidates = {}
   if common.is_absolute_path(name) then
     candidates[1] = name
   else
-    if doc.abs_filename then
-      table.insert(candidates, common.dirname(doc.abs_filename) .. PATHSEP .. name)
-    end
-    for _, dir in ipairs(core.project_directories) do
-      table.insert(candidates, dir.name .. PATHSEP .. name)
+    for _, dir in ipairs(dirs) do
+      table.insert(candidates, dir .. PATHSEP .. name)
     end
   end
   for _, path in ipairs(candidates) do
@@ -153,9 +151,8 @@ end
 -- each frame while ctrl is held
 local last_key, last_path
 
--- a link to the existing file whose path contains byte col of line, if any
-local function path_at(doc, line, col)
-  local text = doc.lines[line]
+-- a link to the existing file whose path contains byte col of text, if any
+local function path_at(text, col, dirs)
   if not text:sub(col, col):find(PATH_CHAR) then return end
   local s, e = col, col
   while s > 1 and text:sub(s - 1, s - 1):find(PATH_CHAR) do s = s - 1 end
@@ -165,10 +162,10 @@ local function path_at(doc, line, col)
   if col > e then return end
   local name = text:sub(s, e)
   if not name:find("[/.]") then return end
-  local key = table.concat({ tostring(doc), s, e, text }, "\0")
+  local key = table.concat({ table.concat(dirs, "\1"), s, e, text }, "\0")
   if key ~= last_key then
     last_key, last_path = key, nil
-    local target = resolve_path(doc, name)
+    local target = resolve_path(dirs, name)
     if target then
       last_path = { start = s, stop = e, kind = "path", target = target }
       -- compilers' and debuggers' file:line:col
@@ -182,12 +179,44 @@ local function path_at(doc, line, col)
   return last_path
 end
 
--- the link containing byte col of line, if any
-local function link_at(doc, line, col)
-  for _, l in ipairs(get_links(doc.lines[line])) do
+local openurl = {}
+
+---A link in a text: `kind` is "url", "host" (a URL without protocol), "doi",
+---"wiki" or "path"; `target` is what it opens (for a path, the file's absolute
+---path); `start` and `stop` are its first and last bytes; a path's `line` and
+---`col` are where to go in the file (path:line:col), if given.
+---@class plugins.openurl.link
+---@field kind "url"|"host"|"doi"|"wiki"|"path"
+---@field target string
+---@field start integer
+---@field stop integer
+---@field line integer?
+---@field col integer?
+
+---The link containing byte col of text, if any. A path is a link if it's an
+---existing file's: absolute (or ~/), or relative to one of dirs.
+---@param text string
+---@param col integer
+---@param dirs string[]
+---@return plugins.openurl.link?
+function openurl.link_at(text, col, dirs)
+  for _, l in ipairs(get_links(text)) do
     if l.start <= col and col <= l.stop then return l end
   end
-  return path_at(doc, line, col)
+  return path_at(text, col, dirs)
+end
+
+-- where a doc's relative paths are looked for: its directory, then the projects'
+local function doc_dirs(doc)
+  local dirs = {}
+  if doc.abs_filename then dirs[1] = common.dirname(doc.abs_filename) end
+  for _, dir in ipairs(core.project_directories) do table.insert(dirs, dir.name) end
+  return dirs
+end
+
+-- the link containing byte col of line, if any
+local function link_at(doc, line, col)
+  return openurl.link_at(doc.lines[line], col, doc_dirs(doc))
 end
 
 -- the link under the screen position x, y of dv, if any, and its line
@@ -217,9 +246,8 @@ local function escape_pattern(s)
   return s:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
 end
 
-local function open_wiki(doc, target)
+local function open_wiki(dir, target)
   local name, section = target:match("^([^#]*)#?(.*)$")
-  local dir = doc.abs_filename and common.dirname(doc.abs_filename) or core.project_dir
   -- look in the doc's directory, then its parents
   while dir do
     for _, ext in ipairs({ "", ".md", ".mdwn", ".txt" }) do
@@ -245,20 +273,31 @@ local function open_wiki(doc, target)
   core.error("No file found for [[%s]]", target)
 end
 
-local function open_path(link)
-  local dv = core.root_view:open_doc(core.open_doc(core.normalize_to_project_dir(link.target)),
+---Opens a file, at line and col if given.
+---@param path string
+---@param line integer?
+---@param col integer?
+function openurl.open_file(path, line, col)
+  local dv = core.root_view:open_doc(core.open_doc(core.normalize_to_project_dir(path)),
     { preview = true })
-  if link.line then
-    dv.doc:set_selection(link.line, link.col or 1)
-    dv:scroll_to_line(link.line, true, true)
+  if line then
+    dv.doc:set_selection(line, col or 1)
+    dv:scroll_to_line(line, true, true)
   end
 end
 
-local function open_link(dv, link)
+---Opens a URL in the browser (or the configured launcher).
+openurl.launch = launch
+
+---Opens a link: a file in the editor, the rest in the browser. A wiki link's
+---file is looked for in dir (default: the project's), then its parents.
+---@param link plugins.openurl.link
+---@param dir string?
+function openurl.open(link, dir)
   if link.kind == "path" then
-    open_path(link)
+    openurl.open_file(link.target, link.line, link.col)
   elseif link.kind == "wiki" then
-    open_wiki(dv.doc, link.target)
+    open_wiki(dir or core.project_dir, link.target)
   elseif link.kind == "url" then
     launch(link.target)
   elseif link.kind == "host" then
@@ -266,6 +305,10 @@ local function open_link(dv, link)
   elseif link.kind == "doi" then
     launch(config.plugins.openurl.doi_url .. link.target)
   end
+end
+
+local function open_link(dv, link)
+  openurl.open(link, dv.doc.abs_filename and common.dirname(dv.doc.abs_filename))
 end
 
 
@@ -344,3 +387,6 @@ function DocView:draw_line_text(line, x, y)
   end
   return lh
 end
+
+
+return openurl
