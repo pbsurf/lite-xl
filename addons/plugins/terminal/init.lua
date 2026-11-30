@@ -1008,6 +1008,7 @@ end
 ---Clears the screen and the scrollback.
 function TerminalView:clear()
   self.terminal:clear()
+  self.selection = nil
   self:input(self.options.newline)
 end
 

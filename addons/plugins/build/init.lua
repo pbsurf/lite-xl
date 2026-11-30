@@ -861,6 +861,7 @@ end
 
 function BuildView:clear()
   self.terminal:clear()
+  self.selection = nil
   self.messages, self.problems = {}, {}
   self.hovered_message, self.active_message = nil, nil
 end
