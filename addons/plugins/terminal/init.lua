@@ -1361,6 +1361,34 @@ table.insert(RootView.tab_menu_items, {
   end,
 })
 
+-- the terminal's own context menu (right-click in it), in the editor's
+if config.plugins.contextmenu ~= false then
+  local ok, contextmenu = pcall(require, "plugins.contextmenu")
+  if ok and contextmenu then
+    contextmenu:register(function()
+      return core.active_view:extends(TerminalView) and core.active_view.terminal ~= nil
+    end, function()
+      -- Copy only with a selection, Paste only while the program takes input
+      local rows = {}
+      for _, row in ipairs({
+        { text = "Copy", command = "terminal:copy" },
+        { text = "Paste", command = "terminal:paste" },
+        ContextMenu.DIVIDER,
+        { text = "Find", command = "terminal:find" },
+        { text = "Clear", command = "terminal:clear" },
+      }) do
+        if row == ContextMenu.DIVIDER then
+          if #rows > 0 then table.insert(rows, row) end
+        elseif command.is_valid(row.command) then
+          row.info = keymap.get_binding(row.command)
+          table.insert(rows, row)
+        end
+      end
+      return rows
+    end)
+  end
+end
+
 -- "Terminal Here" in the treeview's context menu for folders: a terminal tab
 -- starting in that folder (PWD is also the directory the shell starts in)
 local treeview = config.plugins.treeview ~= false and require "plugins.treeview"
