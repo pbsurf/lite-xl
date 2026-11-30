@@ -720,6 +720,10 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
                 case 1  : view->cursor_styling.foreground.attributes |= ATTRIBUTE_BOLD; break;
                 case 3  : view->cursor_styling.foreground.attributes |= ATTRIBUTE_ITALIC; break;
                 case 4  : view->cursor_styling.foreground.attributes |= ATTRIBUTE_UNDERLINE; break;
+                // off again: normal intensity (also ends dim, not drawn), not italic, not underlined
+                case 22 : view->cursor_styling.foreground.attributes &= ~ATTRIBUTE_BOLD; break;
+                case 23 : view->cursor_styling.foreground.attributes &= ~ATTRIBUTE_ITALIC; break;
+                case 24 : view->cursor_styling.foreground.attributes &= ~ATTRIBUTE_UNDERLINE; break;
                 case 27:
                 case 7  : {
                   int is_inversed = display_number == 7;
