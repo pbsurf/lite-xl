@@ -5,13 +5,17 @@
 -- only under the mouse while ctrl is held. "Search Web" in the context menu
 -- searches for the selection. Ported from a SciTE script (url.lua).
 --
--- Other views find and open links with the module this returns (the terminal's).
+-- A binary file's path opens in the system's program for it (an image in the
+-- image viewer); right click on a link for the other ways to open it, and to
+-- copy it. Other views find and open links with the module this returns (the
+-- terminal's).
 local core = require "core"
 local common = require "core.common"
 local config = require "core.config"
 local command = require "core.command"
 local keymap = require "core.keymap"
 local DocView = require "core.docview"
+local ContextMenu = require "core.contextmenu"
 
 config.plugins.openurl = common.merge({
   -- underline links in documents
@@ -289,13 +293,90 @@ end
 ---Opens a URL in the browser (or the configured launcher).
 openurl.launch = launch
 
----Opens a link: a file in the editor, the rest in the browser. A wiki link's
----file is looked for in dir (default: the project's), then its parents.
+---Whether a file is binary, as hexview tells (a NUL in its first bytes, unless
+---it's one of its text_files): such a file opens in the system's program for it.
+---@param path string
+---@return boolean
+function openurl.is_binary_file(path)
+  local hexview = type(config.plugins.hexview) == "table" and config.plugins.hexview or {}
+  for _, pattern in ipairs(hexview.text_files or {}) do
+    if path:find(pattern) then return false end
+  end
+  local fp = io.open(path, "rb")
+  if not fp then return false end
+  local head = fp:read(hexview.detect_bytes or 8000) or ""
+  fp:close()
+  return head:find("\0", 1, true) ~= nil
+end
+
+-- what Windows' "open" runs rather than shows: programs, installers, shortcuts
+-- and scripts (by extension; lowercase)
+local RUN_EXTENSIONS = {}
+for ext in ([[exe com bat cmd msi msp mst scr pif lnk url cpl ps1 psm1 vbs vbe js jse
+    wsf wsh hta reg inf appref-ms application gadget msc jar]]):gmatch("%S+") do
+  RUN_EXTENSIONS[ext] = true
+end
+
+---Whether a file is a program the system's "open" would run rather than show:
+---an executable by its first bytes (ELF, Mach-O, Windows' MZ; on any platform:
+---Wine runs those), or on Windows by its extension (scripts, shortcuts...).
+---@param path string
+---@return boolean
+function openurl.is_executable(path)
+  if PLATFORM == "Windows" then
+    local ext = path:match("%.([^.\\/]+)$")
+    if ext and RUN_EXTENSIONS[ext:lower()] then return true end
+  end
+  local fp = io.open(path, "rb")
+  if not fp then return false end
+  local head = fp:read(4) or ""
+  fp:close()
+  return head == "\127ELF" or head:sub(1, 2) == "MZ"
+    or head == "\xFE\xED\xFA\xCE" or head == "\xFE\xED\xFA\xCF"
+    or head == "\xCE\xFA\xED\xFE" or head == "\xCF\xFA\xED\xFE"
+    or head == "\xCA\xFE\xBA\xBE" -- universal binary (also Java classes)
+end
+
+---Whether a link's file opens in the system's program for it by default: a
+---binary file, unless it's a program (which that would run: it opens in the
+---editor), or the link has a line to go to.
+---@param link plugins.openurl.link
+---@return boolean
+function openurl.opens_externally(link)
+  return link.kind == "path" and not link.line and openurl.is_binary_file(link.target)
+    and not openurl.is_executable(link.target)
+end
+
+-- a path as a file:// URL, its bytes other than unreserved ones and / encoded
+local function file_url(path)
+  return "file://" .. path:gsub("[^%w%-%._~/]", function(c)
+    return string.format("%%%02X", c:byte())
+  end)
+end
+
+---Opens a file in the system's program for it. A program is run.
+---@param path string
+function openurl.open_external(path)
+  core.log("Opening %s", path)
+  -- macOS opens URLs only: a path has no scheme
+  local ok, err = system.open_url(PLATFORM == "Mac OS X" and file_url(path) or path)
+  if not ok then core.error("Can't open %s: %s", path, err) end
+end
+
+---Opens a link: a file in the editor (a binary one, without a line to go to,
+---in the system's program for it, unless it's a program), the rest in the
+---browser; `how` overrides where a file opens. A wiki link's file is looked for in dir (default: the
+---project's), then its parents.
 ---@param link plugins.openurl.link
 ---@param dir string?
-function openurl.open(link, dir)
+---@param how? "editor"|"external"
+function openurl.open(link, dir, how)
   if link.kind == "path" then
-    openurl.open_file(link.target, link.line, link.col)
+    if how == "external" or (how == nil and openurl.opens_externally(link)) then
+      openurl.open_external(link.target)
+    else
+      openurl.open_file(link.target, link.line, link.col)
+    end
   elseif link.kind == "wiki" then
     open_wiki(dir or core.project_dir, link.target)
   elseif link.kind == "url" then
@@ -305,6 +386,36 @@ function openurl.open(link, dir)
   elseif link.kind == "doi" then
     launch(config.plugins.openurl.doi_url .. link.target)
   end
+end
+
+---The context menu's rows for a link, ending in a divider: Open, the other
+---way to open a file (the editor for one Open gives the system's program,
+---else that program; a program is run then), and Copy.
+---@param link plugins.openurl.link
+---@param dir string?
+---@return core.contextmenu.item[]
+function openurl.menu_items(link, dir)
+  local rows = { { text = "Open", command = function() openurl.open(link, dir) end } }
+  if link.kind == "path" then
+    if openurl.opens_externally(link) then
+      table.insert(rows, { text = "Open in Editor",
+        command = function() openurl.open(link, dir, "editor") end })
+    else
+      table.insert(rows, { text = "Open in Default App",
+        command = function() openurl.open(link, dir, "external") end })
+    end
+    local reference = link.target .. (link.line and ":" .. link.line or "")
+      .. (link.line and link.col and ":" .. link.col or "")
+    table.insert(rows, { text = "Copy Path",
+      command = function() system.set_clipboard(reference) end })
+  elseif link.kind ~= "wiki" then
+    local url = link.kind == "host" and "http://" .. link.target
+      or link.kind == "doi" and config.plugins.openurl.doi_url .. link.target
+      or link.target
+    table.insert(rows, { text = "Copy Link", command = function() system.set_clipboard(url) end })
+  end
+  table.insert(rows, ContextMenu.DIVIDER)
+  return rows
 end
 
 local function open_link(dv, link)
@@ -357,6 +468,17 @@ command.add(has_selection, {
 
 local menu_found, menu = pcall(require, "plugins.contextmenu")
 if menu_found then
+  -- a link's rows, first in the menu (the right click put the caret there)
+  menu:register(function(x, y)
+    local dv = core.active_view
+    return x and y and dv:extends(DocView) and link_at_point(dv, x, y) ~= nil
+  end, function(x, y)
+    local dv = core.active_view
+    local link = link_at_point(dv, x, y)
+    return link and openurl.menu_items(link,
+      dv.doc.abs_filename and common.dirname(dv.doc.abs_filename))
+  end)
+  table.insert(menu.itemset, 1, table.remove(menu.itemset))
   -- with its divider, only while there's a selection
   menu:register(has_selection, {
     menu.DIVIDER,
