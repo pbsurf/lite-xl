@@ -36,6 +36,7 @@
 #include <string.h>
 #include <math.h>
 #include <sys/stat.h>
+#include "wcwidth.h"
 
 #ifdef LIBTERMINAL_STANDALONE
   #include <lua.h>
@@ -57,6 +58,10 @@
 #define LIBTERMINAL_MAX_LINE_WIDTH 1024
 #define LIBTERMINAL_NAME_MAX 256
 #define LIBTERMINAL_DEFAULT_TAB_SIZE 8
+// the second cell of a wide character (a noncharacter, never printed): lines()
+// has it, so that characters there are cells; the view draws it as a space
+// and leaves it out of copied text
+#define LIBTERMINAL_WIDE_FILLER 0xFDD0
 
 typedef enum attributes_e {
   // Colors
@@ -443,10 +448,18 @@ static int translate_charset(charset_e charset, int codepoint);
 // Writes a printable character at the cursor and moves it on. The cursor is left
 // past the last column after writing there: the next character wraps (xterm's
 // pending wrap), unless a move or an edit puts the cursor back first.
+// A wide character takes two cells, the second holding LIBTERMINAL_WIDE_FILLER,
+// and wraps early rather than be split. Zero-width ones (combining marks,
+// variation selectors) are dropped, as a cell holds one codepoint: the columns
+// stay where the program counts them.
 static void terminal_put_char(terminal_t* terminal, unsigned int codepoint, int* total_shifts) {
   view_t* view = &terminal->views[terminal->current_view];
   int end = (view->scrolling_region_end == -1 ? terminal->lines : view->scrolling_region_end);
-  if (view->cursor_x >= terminal->columns) {
+  codepoint = translate_charset(view->charset, codepoint);
+  int width = min(codepoint_width(codepoint), terminal->columns);
+  if (width == 0)
+    return;
+  if (view->cursor_x + width > terminal->columns) {
     view->overflows[view->cursor_y] = 1;
     view->cursor_x = 0;
     if (view->cursor_y < (end - 1))
@@ -456,10 +469,18 @@ static void terminal_put_char(terminal_t* terminal, unsigned int codepoint, int*
       ++*total_shifts;
     }
   }
-  codepoint = translate_charset(view->charset, codepoint);
-  view->buffer[view->cursor_y * terminal->columns + view->cursor_x] = (buffer_char_t){ view->cursor_styling, codepoint };
+  buffer_char_t* row = &view->buffer[view->cursor_y * terminal->columns];
+  int x = view->cursor_x;
+  // overwriting half of a wide character blanks the other half
+  if (x > 0 && row[x].codepoint == LIBTERMINAL_WIDE_FILLER)
+    row[x - 1].codepoint = ' ';
+  if (x + width < terminal->columns && row[x + width].codepoint == LIBTERMINAL_WIDE_FILLER)
+    row[x + width].codepoint = ' ';
+  row[x] = (buffer_char_t){ view->cursor_styling, codepoint };
+  if (width == 2)
+    row[x + 1] = (buffer_char_t){ view->cursor_styling, LIBTERMINAL_WIDE_FILLER };
   view->last_graphical_character = codepoint;
-  view->cursor_x++;
+  view->cursor_x += width;
 }
 
 static void terminal_save_cursor(view_t* view) {

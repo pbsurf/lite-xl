@@ -17,6 +17,10 @@ SearchDoc.read_only = true
 
 local search = {}
 
+-- what terminal:lines() has in the second cell of a wide character (U+FDD0, a
+-- noncharacter): drawn as a space, searched as one, left out of copied text
+search.wide_filler = "\u{FDD0}"
+
 ---The text of rows first to last of a TerminalView.
 ---@return plugins.terminal.searchdoc
 function search.snapshot(view, first, last)
@@ -27,7 +31,7 @@ function search.snapshot(view, first, last)
   for i, line in ipairs(rows) do
     local texts = {}
     for j = 2, #line, 2 do texts[#texts + 1] = line[j] end
-    local text = table.concat(texts)
+    local text = table.concat(texts):gsub(search.wide_filler, " ")
     local wraps = text:sub(-1) ~= "\n"
     if not wraps then text = text:sub(1, -2) end
     local length = text:ulen()

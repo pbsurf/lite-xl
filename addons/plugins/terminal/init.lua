@@ -669,7 +669,7 @@ function TerminalView:draw()
         end
         
         local font = (((text_style >> 3) & 0x1) ~= 0) and self.options.bold_font or self.options.font
-        local text = line[i+1]
+        local text = line[i+1]:gsub(search.wide_filler, " ")
         local length = text:ulen()
         local valid_utf8 = length ~= nil
         local subfunc, lengthfunc = string.usub, string.ulen
@@ -1016,7 +1016,7 @@ function TerminalView:get_text(line1, col1, line2, col2)
       offset = offset + length
     end
   end
-  return table.concat(full_buffer)
+  return (table.concat(full_buffer):gsub(search.wide_filler, ""))
 end
 
 
