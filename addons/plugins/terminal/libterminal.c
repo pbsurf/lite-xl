@@ -179,6 +179,7 @@ typedef struct view_t {
   buffer_styling_t saved_styling;
   int saved_styling_inversed;
   charset_e saved_charset;
+  int saved_origin_mode;
 } view_t;
 
 typedef enum mode_e {
@@ -211,6 +212,8 @@ typedef struct {
   mouse_tracking_mode_e mouse_tracking_mode;         // which events are reported
   int mouse_sgr;                                     // reported as SGR (1006), else as X10
   int mouse_motion;                                  // also motion: 1 with a button held (1002), 2 any (1003)
+  int no_autowrap;                                   // DECAWM off (CSI ? 7 l): the last column is overwritten
+  int origin_mode;                                   // DECOM (CSI ? 6 h): rows count from the region's top
   char name[LIBTERMINAL_NAME_MAX];                   // Window name, set with OS command.
   char buffered_sequence[LIBTERMINAL_CHUNK_SIZE];
   int output_ended;                                  // The pty's output ended (the shell exited).
@@ -474,9 +477,13 @@ static void terminal_put_char(terminal_t* terminal, unsigned int codepoint, int*
   if (width == 0)
     return;
   if (view->cursor_x + width > terminal->columns) {
-    view->overflows[view->cursor_y] = 1;
-    view->cursor_x = 0;
-    *total_shifts += terminal_line_feed(terminal);
+    if (terminal->no_autowrap)
+      view->cursor_x = terminal->columns - width;
+    else {
+      view->overflows[view->cursor_y] = 1;
+      view->cursor_x = 0;
+      *total_shifts += terminal_line_feed(terminal);
+    }
   }
   buffer_char_t* row = &view->buffer[view->cursor_y * terminal->columns];
   int x = view->cursor_x;
@@ -490,9 +497,21 @@ static void terminal_put_char(terminal_t* terminal, unsigned int codepoint, int*
     row[x + 1] = (buffer_char_t){ view->cursor_styling, LIBTERMINAL_WIDE_FILLER };
   view->last_graphical_character = codepoint;
   view->cursor_x += width;
+  // without autowrap, no wrap is pending: the cursor stays on the last column
+  if (terminal->no_autowrap)
+    view->cursor_x = min(view->cursor_x, terminal->columns - 1);
 }
 
-static void terminal_save_cursor(view_t* view) {
+// The row a program addresses as 1-based row: in origin mode, counted from the
+// scrolling region's top and kept in the region.
+static int terminal_address_row(terminal_t* terminal, int row) {
+  if (!terminal->origin_mode)
+    return max(min(row - 1, terminal->lines - 1), 0);
+  return max(min(terminal_region_top(terminal) + row - 1, terminal_region_end(terminal) - 1), terminal_region_top(terminal));
+}
+
+static void terminal_save_cursor(terminal_t* terminal, view_t* view) {
+  view->saved_origin_mode = terminal->origin_mode;
   view->saved_cursor_x = view->cursor_x;
   view->saved_cursor_y = view->cursor_y;
   view->saved_styling = view->cursor_styling;
@@ -501,6 +520,7 @@ static void terminal_save_cursor(view_t* view) {
 }
 
 static void terminal_restore_cursor(terminal_t* terminal, view_t* view) {
+  terminal->origin_mode = view->saved_origin_mode;
   view->cursor_x = min(view->saved_cursor_x, terminal->columns);
   view->cursor_y = min(view->saved_cursor_y, terminal->lines - 1);
   view->cursor_styling = view->saved_styling;
@@ -558,7 +578,7 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
         int semicolon = -1;
         for (semicolon = 2; semicolon < seq_end && seq[semicolon] != ';'; ++semicolon);
         // either parameter may be left out: CSI 5 H is row 5, column 1
-        view->cursor_y = max(min(parse_number(&seq[2], 1) - 1, terminal->lines - 1), 0);
+        view->cursor_y = terminal_address_row(terminal, parse_number(&seq[2], 1));
         view->cursor_x = seq[semicolon] != ';' ? 0 :
           max(min(parse_number(&seq[semicolon+1], 1) - 1, terminal->columns - 1), 0);
       } break;
@@ -651,7 +671,7 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
         }
       } break;
       // save and restore the cursor; with parameters, CSI s is DECSLRM (margins)
-      case 's': if (seq_end == 2) terminal_save_cursor(view); else unhandled = 1; break;
+      case 's': if (seq_end == 2) terminal_save_cursor(terminal, view); else unhandled = 1; break;
       case 'u': if (seq_end == 2) terminal_restore_cursor(terminal, view); else unhandled = 1; break;
       case 'c': {
         if (seq[2] == '>') // secondary: as xterm 277, the first with SGR mouse (1006)
@@ -659,13 +679,17 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
         else if (seq[2] != '=')
           terminal_input(terminal, "\033[?1;2c", 7);
       } break;
-      case 'd': view->cursor_y = min(max(max(parse_number(&seq[2], 1), 1) - 1, 0), terminal->lines - 1); break;
+      case 'd': view->cursor_y = terminal_address_row(terminal, parse_number(&seq[2], 1)); break;
       case 'h': {
         if (seq[2] == '?') {
           const char* next = &seq[3];
           while (next) {
             switch (parse_number(next, 0)) {
               case 1: terminal->cursor_keys_mode = KEYS_MODE_APPLICATION; break;
+              // origin mode, set or reset, homes the cursor
+              case 6: terminal->origin_mode = 1; view->cursor_x = 0; view->cursor_y = terminal_address_row(terminal, 1); break;
+              case 7: terminal->no_autowrap = 0; break;
+              case 2026: break; // synchronized output: everything is shown as it comes
               case 9: terminal->mouse_tracking_mode = MOUSE_TRACKING_X10; break;
               case 12: view->cursor_mode = CURSOR_BLINKING; break;
               case 25: view->cursor_mode = CURSOR_SOLID; break;
@@ -697,6 +721,9 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
           while (next) {
             switch (parse_number(next, 0)) {
               case 1: terminal->cursor_keys_mode = KEYS_MODE_NORMAL; break;
+              case 6: terminal->origin_mode = 0; view->cursor_x = 0; view->cursor_y = 0; break;
+              case 7: terminal->no_autowrap = 1; break;
+              case 2026: break;
               case 9: terminal->mouse_tracking_mode = MOUSE_TRACKING_NONE; break;
               case 12: view->cursor_mode = CURSOR_SOLID; break;
               case 25: view->cursor_mode = CURSOR_HIDDEN; break;
@@ -866,7 +893,7 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
         view->scrolling_region_start = whole ? -1 : top - 1;
         view->scrolling_region_end = whole ? -1 : bottom;
         view->cursor_x = 0;
-        view->cursor_y = 0;
+        view->cursor_y = terminal_address_row(terminal, 1);
       } break;
       default: unhandled = 1; break;
     }
@@ -913,7 +940,7 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
         }
       break;
       case '=': terminal->keypad_keys_mode = KEYS_MODE_APPLICATION; break;
-      case '7': terminal_save_cursor(view); break;
+      case '7': terminal_save_cursor(terminal, view); break;
       case '8': terminal_restore_cursor(terminal, view); break;
       case '>': terminal->keypad_keys_mode = KEYS_MODE_NORMAL; break;
       // reverse index: up a line, scrolling at the region's top
@@ -1838,6 +1865,7 @@ static void terminal_reset_modes(terminal_t* terminal) {
   terminal->mouse_sgr = 0;
   terminal->mouse_motion = 0;
   terminal->reporting_focus = 0;
+  terminal->no_autowrap = terminal->origin_mode = 0;
   terminal->paste_mode = PASTE_NORMAL;
   terminal->buffered_sequence[0] = 0;
 }
