@@ -7,6 +7,8 @@ local common = require "core.common"
 local View = require "core.view"
 local keymap = require "core.keymap"
 local StatusView = require "core.statusview"
+local RootView = require "core.rootview"
+local ContextMenu = require "core.contextmenu"
 local panel = require "core.panel"
 
 local terminal_native = require "plugins.terminal.libterminal"
@@ -345,7 +347,10 @@ local TerminalView = View:extend()
 -- what the program wrote, as the build plugin's terminal does)
 TerminalView.close_on_exit = true
 
-function TerminalView:get_name() return self.terminal and self.terminal:name() or "Terminal" end
+-- the name given with Rename (custom_name), else the title the program sets
+function TerminalView:get_name()
+  return self.custom_name or self.terminal and self.terminal:name() or "Terminal"
+end
 function TerminalView:is_modified() return self.modified_since_last_focus end
 function TerminalView:supports_text_input() return true end
 
@@ -357,7 +362,9 @@ function TerminalView:get_workspace_state()
   local pwd = config.plugins.terminal.environment.PWD
   if type(pwd) == "function" then pwd = pwd() end
   local cwd = self.cwd ~= pwd and self.cwd or nil
-  if self.options.profile or cwd then return { profile = self.options.profile, cwd = cwd } end
+  if self.options.profile or cwd or self.custom_name then
+    return { profile = self.options.profile, cwd = cwd, name = self.custom_name }
+  end
 end
 -- the panel's terminal isn't: the next alt+t makes one
 function TerminalView:is_transient()
@@ -366,7 +373,16 @@ end
 function TerminalView:from_workspace_state(state)
   local info = state.cwd and system.get_file_info(state.cwd)
   local environment = info and info.type == "dir" and { PWD = state.cwd } or nil
-  return self({ profile = state.profile, environment = environment })
+  local view = self({ profile = state.profile, environment = environment })
+  view.custom_name = state.name
+  return view
+end
+
+---The directory the shell is in now: on Linux where it's cd'd to (/proc tells),
+---elsewhere the one it started in (nil: the configured PWD's).
+function TerminalView:get_cwd()
+  local pid = self.terminal and self.terminal:pid()
+  return pid and system.absolute_path("/proc/" .. pid .. "/cwd") or self.cwd
 end
 
 ---Options are config.plugins.terminal, overridden by the profile (options.profile,
@@ -1314,6 +1330,34 @@ command.add(nil, {
         return items
       end
     })
+  end,
+})
+
+-- in the tab menu, for terminal tabs (not the build plugin's and other views
+-- extending TerminalView): Rename, and Duplicate, a new shell with the same profile
+-- in the directory this one is in, as the tab after it
+local function is_terminal_tab(_, view) return getmetatable(view) == TerminalView end
+table.insert(RootView.tab_menu_items, ContextMenu.DIVIDER)
+table.insert(RootView.tab_menu_items, {
+  text = "Rename...", show = is_terminal_tab,
+  command = function(_, view)
+    core.command_view:enter("Rename Terminal", {
+      text = view:get_name(), select_text = true,
+      placeholder = "empty: the program's title",
+      submit = function(text) view.custom_name = text ~= "" and text or nil end,
+    })
+  end,
+})
+table.insert(RootView.tab_menu_items, {
+  text = "Duplicate", show = is_terminal_tab,
+  command = function(node, view)
+    local cwd = view:get_cwd()
+    local info = cwd and system.get_file_info(cwd)
+    local tv = TerminalView({
+      profile = view.options.profile,
+      environment = info and info.type == "dir" and { PWD = cwd } or nil,
+    })
+    node:add_view(tv, node:get_view_idx(view) + 1)
   end,
 })
 
