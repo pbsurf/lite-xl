@@ -169,6 +169,11 @@ typedef struct view_t {
   // text wherever. However, if you hit newline, at the bottom of the scroll region
   // shifts only that region up.
   int scrolling_region_start, scrolling_region_end;
+  // the cursor saved by DECSC (ESC 7, CSI s), restored by DECRC (ESC 8, CSI u)
+  int saved_cursor_x, saved_cursor_y;
+  buffer_styling_t saved_styling;
+  int saved_styling_inversed;
+  charset_e saved_charset;
 } view_t;
 
 typedef enum mode_e {
@@ -433,6 +438,46 @@ typedef enum terminal_escape_type_e {
 } terminal_escape_type_e;
 
 
+static int translate_charset(charset_e charset, int codepoint);
+
+// Writes a printable character at the cursor and moves it on. The cursor is left
+// past the last column after writing there: the next character wraps (xterm's
+// pending wrap), unless a move or an edit puts the cursor back first.
+static void terminal_put_char(terminal_t* terminal, unsigned int codepoint, int* total_shifts) {
+  view_t* view = &terminal->views[terminal->current_view];
+  int end = (view->scrolling_region_end == -1 ? terminal->lines : view->scrolling_region_end);
+  if (view->cursor_x >= terminal->columns) {
+    view->overflows[view->cursor_y] = 1;
+    view->cursor_x = 0;
+    if (view->cursor_y < (end - 1))
+      ++view->cursor_y;
+    else {
+      terminal_shift_buffer(terminal);
+      ++*total_shifts;
+    }
+  }
+  codepoint = translate_charset(view->charset, codepoint);
+  view->buffer[view->cursor_y * terminal->columns + view->cursor_x] = (buffer_char_t){ view->cursor_styling, codepoint };
+  view->last_graphical_character = codepoint;
+  view->cursor_x++;
+}
+
+static void terminal_save_cursor(view_t* view) {
+  view->saved_cursor_x = view->cursor_x;
+  view->saved_cursor_y = view->cursor_y;
+  view->saved_styling = view->cursor_styling;
+  view->saved_styling_inversed = view->cursor_styling_inversed;
+  view->saved_charset = view->charset;
+}
+
+static void terminal_restore_cursor(terminal_t* terminal, view_t* view) {
+  view->cursor_x = min(view->saved_cursor_x, terminal->columns);
+  view->cursor_y = min(view->saved_cursor_y, terminal->lines - 1);
+  view->cursor_styling = view->saved_styling;
+  view->cursor_styling_inversed = view->saved_styling_inversed;
+  view->charset = view->saved_charset;
+}
+
 static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e type, const char* seq) {
   #ifdef LIBTERMINAL_DEBUG_ESCAPE
   fprintf(stderr, "ESC");
@@ -444,6 +489,12 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
   view_t* view = &terminal->views[terminal->current_view];
   int unhandled = 0;
   int end = (view->scrolling_region_end == -1 ? terminal->lines : view->scrolling_region_end);
+  // a cursor past the last column (pending wrap) is back on it for moves and
+  // edits, as in xterm: a move up after a full row, then text, doesn't wrap
+  if (view->cursor_x >= terminal->columns && (
+      (type == ESCAPE_TYPE_CSI && strchr("@ABCDEFGHJKPXbdf", seq[strlen(seq) - 1])) ||
+      (type == ESCAPE_TYPE_FIXED_WIDTH && strchr("DEM", seq[1]))))
+    view->cursor_x = terminal->columns - 1;
   if (type == ESCAPE_TYPE_CSI) {
     int seq_end = strlen(seq) - 1;
     switch (seq[seq_end]) {
@@ -547,13 +598,22 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
         for (int i = view->cursor_x; i < view->cursor_x + length && i < terminal->columns; ++i)
           view->buffer[view->cursor_y * terminal->columns + i] = (buffer_char_t){ view->cursor_styling, ' ' };
       } break;
+      // repeat the last character: written as many more times, moving the cursor on
       case 'b': {
         if (view->last_graphical_character) {
-          int length = parse_number(&seq[2], 1);
-          for (int i = view->cursor_x; i < min(view->cursor_x + length, terminal->columns); ++i)
-            view->buffer[view->cursor_y * terminal->columns + i].codepoint = view->last_graphical_character;
+          int length = min(max(parse_number(&seq[2], 1), 1), terminal->columns * terminal->lines);
+          unsigned int codepoint = view->last_graphical_character;
+          charset_e charset = view->charset;
+          view->charset = CHARSET_US; // translated already
+          int shifts = 0;
+          for (int i = 0; i < length; ++i)
+            terminal_put_char(terminal, codepoint, &shifts);
+          view->charset = charset;
         }
       } break;
+      // save and restore the cursor; with parameters, CSI s is DECSLRM (margins)
+      case 's': if (seq_end == 2) terminal_save_cursor(view); else unhandled = 1; break;
+      case 'u': if (seq_end == 2) terminal_restore_cursor(terminal, view); else unhandled = 1; break;
       case 'c': {
         if (seq[2] == '>') // secondary: as xterm 277, the first with SGR mouse (1006)
           terminal_input(terminal, "\033[>0;277;0c", 11);
@@ -795,6 +855,8 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
         }
       break;
       case '=': terminal->keypad_keys_mode = KEYS_MODE_APPLICATION; break;
+      case '7': terminal_save_cursor(view); break;
+      case '8': terminal_restore_cursor(terminal, view); break;
       case '>': terminal->keypad_keys_mode = KEYS_MODE_NORMAL; break;
       // reverse index: up a line, scrolling at the region's top
       case 'M':
@@ -959,6 +1021,7 @@ static int terminal_output(terminal_t* terminal, const char* str, int len) {
         case 0x07:
         break;
         case '\b': {
+          view->cursor_x = min(view->cursor_x, terminal->columns - 1);
           if (view->cursor_x)
             --view->cursor_x;
         } break;
@@ -966,6 +1029,7 @@ static int terminal_output(terminal_t* terminal, const char* str, int len) {
           view->cursor_x = (view->cursor_x + view->tab_size) - ((view->cursor_x + view->tab_size) % view->tab_size);
         } break;
         case '\n': {
+          view->cursor_x = min(view->cursor_x, terminal->columns - 1);
           // So that we can copy text blocks properly.
           if (view->cursor_y < (end - 1))
             ++view->cursor_y;
@@ -1004,20 +1068,7 @@ static int terminal_output(terminal_t* terminal, const char* str, int len) {
         case 0x1F:
           break;
         default:
-          if (view->cursor_x >= terminal->columns) {
-            view->overflows[view->cursor_y] = 1;
-            view->cursor_x = 0;
-            if (view->cursor_y < (end - 1))
-              ++view->cursor_y;
-            else {
-              terminal_shift_buffer(terminal);
-              ++total_shifts;
-            }
-          }
-          codepoint = translate_charset(view->charset, codepoint);
-          view->buffer[view->cursor_y * terminal->columns + view->cursor_x] = (buffer_char_t){ view->cursor_styling, codepoint };
-          view->last_graphical_character = codepoint;
-          view->cursor_x++;
+          terminal_put_char(terminal, codepoint, &total_shifts);
         break;
       }
     }
