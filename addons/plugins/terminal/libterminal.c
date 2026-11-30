@@ -57,6 +57,9 @@
 #define LIBTERMINAL_MAX_CHUNKS_PROCESSED 10
 #define LIBTERMINAL_MAX_LINE_WIDTH 1024
 #define LIBTERMINAL_NAME_MAX 256
+// hyperlinks (OSC 8) remembered: older ones are forgotten, their cells no
+// longer links
+#define LIBTERMINAL_LINKS 4096
 #define LIBTERMINAL_DEFAULT_TAB_SIZE 8
 // the second cell of a wide character (a noncharacter, never printed): lines()
 // has it, so that characters there are cells; the view draws it as a space
@@ -114,6 +117,7 @@ typedef struct buffer_styling_t {
 typedef struct buffer_char_t {
   buffer_styling_t styling;
   uint32_t codepoint;
+  uint32_t link;    // the hyperlink's id (OSC 8; 0: none), in what was padding
 } buffer_char_t;
 
 typedef struct backbuffer_page_t {
@@ -217,6 +221,9 @@ typedef struct {
   char name[LIBTERMINAL_NAME_MAX];                   // Window name, set with OS command.
   char buffered_sequence[LIBTERMINAL_CHUNK_SIZE];
   int sequence_overflow;                             // The OS command buffered was too long.
+  uint32_t link;                                     // The hyperlink of text written now (0: none).
+  uint32_t last_link;                                // The id of the newest hyperlink (0: none yet).
+  char* links[LIBTERMINAL_LINKS];                    // Hyperlinks' URIs, by id % LIBTERMINAL_LINKS.
   int output_ended;                                  // The pty's output ended (the shell exited).
   int has_exited, exit_code, exit_signal;            // The child's status once reaped (-1: none).
   long long lines_scrolled;                          // Lines ever scrolled off the top into the scrollback.
@@ -500,9 +507,9 @@ static void terminal_put_char(terminal_t* terminal, unsigned int codepoint, int*
     row[x - 1].codepoint = ' ';
   if (x + width < terminal->columns && row[x + width].codepoint == LIBTERMINAL_WIDE_FILLER)
     row[x + width].codepoint = ' ';
-  row[x] = (buffer_char_t){ view->cursor_styling, codepoint };
+  row[x] = (buffer_char_t){ view->cursor_styling, codepoint, terminal->link };
   if (width == 2)
-    row[x + 1] = (buffer_char_t){ view->cursor_styling, LIBTERMINAL_WIDE_FILLER };
+    row[x + 1] = (buffer_char_t){ view->cursor_styling, LIBTERMINAL_WIDE_FILLER, terminal->link };
   view->last_graphical_character = codepoint;
   view->cursor_x += width;
   // without autowrap, no wrap is pending: the cursor stays on the last column
@@ -536,6 +543,31 @@ static void terminal_restore_cursor(terminal_t* terminal, view_t* view) {
   view->charset = view->saved_charset;
 }
 
+// The id of a hyperlink to uri: the newest one's if it's the same (a link
+// often ends and starts again around styling), else a new one.
+static uint32_t terminal_add_link(terminal_t* terminal, const char* uri) {
+  char** newest = &terminal->links[terminal->last_link % LIBTERMINAL_LINKS];
+  if (terminal->last_link && *newest && strcmp(*newest, uri) == 0)
+    return terminal->last_link;
+  char* copy = strdup(uri);
+  if (!copy)
+    return 0;
+  // 0 is no link
+  if (++terminal->last_link == 0)
+    ++terminal->last_link;
+  char** slot = &terminal->links[terminal->last_link % LIBTERMINAL_LINKS];
+  free(*slot);
+  *slot = copy;
+  return terminal->last_link;
+}
+
+// The URI of hyperlink id; NULL if it's none, or forgotten.
+static const char* terminal_get_link(terminal_t* terminal, uint32_t id) {
+  if (!id || terminal->last_link - id >= LIBTERMINAL_LINKS)
+    return NULL;
+  return terminal->links[id % LIBTERMINAL_LINKS];
+}
+
 static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e type, const char* seq) {
   #ifdef LIBTERMINAL_DEBUG_ESCAPE
   fprintf(stderr, "ESC");
@@ -559,8 +591,10 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
       case '@': {
         int length = parse_number(&seq[2], 1);
         memmove(&view->buffer[terminal->columns * view->cursor_y + view->cursor_x + length], &view->buffer[terminal->columns * view->cursor_y + view->cursor_x], sizeof(buffer_char_t) * max(terminal->columns - (view->cursor_x + length), 0));
-        for (int i = view->cursor_x; i < min(view->cursor_x + length, terminal->columns); ++i)
+        for (int i = view->cursor_x; i < min(view->cursor_x + length, terminal->columns); ++i) {
           view->buffer[terminal->columns * view->cursor_y + i].codepoint = ' ';
+          view->buffer[terminal->columns * view->cursor_y + i].link = 0;
+        }
       } break;
       // moving up or down stops at the scrolling region's margin when the
       // cursor is in the region, as in xterm
@@ -656,8 +690,10 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
         for (int i = view->cursor_x; i < terminal->columns; ++i) {
           if (i + length < terminal->columns)
             view->buffer[view->cursor_y * terminal->columns + i] = view->buffer[view->cursor_y * terminal->columns + i + length];
-          else
+          else {
             view->buffer[view->cursor_y * terminal->columns + i].codepoint = ' ';
+            view->buffer[view->cursor_y * terminal->columns + i].link = 0;
+          }
         }
       } break;
       case 'X': {
@@ -919,6 +955,17 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
         if (strlen(seq) >= 5 && seq[3] == ';')
           snprintf(terminal->name, sizeof(terminal->name), "%s", &seq[4]);
       break;
+      // hyperlink: ESC ] 8 ; params ; URI, the text written next links to the
+      // URI; an empty one ends it
+      case '8': {
+        const char* uri = seq[3] == ';' ? strchr(&seq[4], ';') : NULL;
+        if (uri && uri[1])
+          terminal->link = terminal_add_link(terminal, uri + 1);
+        else if (uri)
+          terminal->link = 0;
+        else
+          unhandled = 1;
+      } break;
       case '4': {
         int idx, r,g,b;
         if (sscanf(&seq[3], ";%d;rgb:%x/%x/%x", &idx, &r, &g, &b) == 4) {
@@ -1398,6 +1445,8 @@ static int terminal_close(terminal_t* terminal) {
 
 static void terminal_free(terminal_t* terminal) {
   terminal_close(terminal);
+  for (int i = 0; i < LIBTERMINAL_LINKS; ++i)
+    free(terminal->links[i]);
   #ifdef _WIN32
   #else
     if (terminal->pid)
@@ -2226,6 +2275,52 @@ static int f_terminal_pid(lua_State* L) {
   return 1;
 }
 
+// The cells of a row as lines() numbers them (0: the screen's top, negative:
+// the scrollback's), and how many; NULL for a row there isn't.
+static buffer_char_t* terminal_row(terminal_t* terminal, int row, int* columns) {
+  view_t* view = &terminal->views[terminal->current_view];
+  if (row >= 0) {
+    if (row >= terminal->lines)
+      return NULL;
+    *columns = terminal->columns;
+    return &view->buffer[row * terminal->columns];
+  }
+  if (terminal->current_view != VIEW_NORMAL_BUFFER)
+    return NULL;
+  int top_offset = terminal->scrollback_target_top_offset;
+  int offset = -row;
+  backbuffer_page_t* page = terminal_find_scrollback_page(terminal, terminal->scrollback_target, &offset, &top_offset);
+  int y = top_offset - offset;
+  if (!page || offset != -row || y < 0 || y >= page->line)
+    return NULL;
+  *columns = page->columns;
+  return &page->buffer[y * page->columns];
+}
+
+// terminal:link(col, row): the URI of the hyperlink (OSC 8) at a cell (from 0;
+// rows as lines() numbers them), and the columns of the row it spans there,
+// from col1 to col2 (exclusive); nil if none
+static int f_terminal_link(lua_State* L) {
+  terminal_t* terminal = lua_toterminal(L, 1);
+  int col = luaL_checkinteger(L, 2), row = luaL_checkinteger(L, 3), columns;
+  buffer_char_t* cells = terminal_row(terminal, row, &columns);
+  if (!cells || col < 0 || col >= columns)
+    return 0;
+  uint32_t id = cells[col].link;
+  const char* uri = terminal_get_link(terminal, id);
+  if (!uri)
+    return 0;
+  int col1 = col, col2 = col + 1;
+  while (col1 > 0 && cells[col1 - 1].link == id)
+    --col1;
+  while (col2 < columns && cells[col2].link == id)
+    ++col2;
+  lua_pushstring(L, uri);
+  lua_pushinteger(L, col1);
+  lua_pushinteger(L, col2);
+  return 3;
+}
+
 static int f_terminal_clear(lua_State* L) {
   terminal_t* terminal = lua_toterminal(L, 1);
   terminal_clear_scrollback_buffer(terminal);
@@ -2286,6 +2381,7 @@ static const luaL_Reg terminal_api[] = {
   { "scrollback",          f_terminal_scrollback             },
   { "name",                f_terminal_name                   },
   { "pid",                 f_terminal_pid                    },
+  { "link",                f_terminal_link                   },
   { "alternate_screen",    f_terminal_alternate_screen       },
   { NULL,                  NULL                              }
 };
