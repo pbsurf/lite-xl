@@ -210,6 +210,7 @@ typedef struct {
   keys_mode_e keypad_keys_mode;
   mouse_tracking_mode_e mouse_tracking_mode;         // which events are reported
   int mouse_sgr;                                     // reported as SGR (1006), else as X10
+  int mouse_motion;                                  // also motion: 1 with a button held (1002), 2 any (1003)
   char name[LIBTERMINAL_NAME_MAX];                   // Window name, set with OS command.
   char buffered_sequence[LIBTERMINAL_CHUNK_SIZE];
   int output_ended;                                  // The pty's output ended (the shell exited).
@@ -651,9 +652,16 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
               case 9: terminal->mouse_tracking_mode = MOUSE_TRACKING_X10; break;
               case 12: view->cursor_mode = CURSOR_BLINKING; break;
               case 25: view->cursor_mode = CURSOR_SOLID; break;
-              // button-event and any-event tracking (1002, 1003) report as
-              // normal tracking does: presses, releases, the wheel; no motion yet
-              case 1000: case 1002: case 1003: terminal->mouse_tracking_mode = MOUSE_TRACKING_NORMAL; break;
+              // normal tracking (presses, releases, the wheel), and with motion
+              // while a button is held (1002, button-event) or always (1003, any-event)
+              case 1000: case 1002: case 1003:
+                terminal->mouse_tracking_mode = MOUSE_TRACKING_NORMAL;
+                switch (parse_number(next, 0)) {
+                  case 1002: terminal->mouse_motion = 1; break;
+                  case 1003: terminal->mouse_motion = 2; break;
+                  default: terminal->mouse_motion = 0; break;
+                }
+              break;
               case 1006: terminal->mouse_sgr = 1; break;
               case 1004: terminal->reporting_focus = 1; break;
               case 1047: terminal_switch_buffer(terminal, VIEW_ALTERNATE_BUFFER); break;
@@ -675,7 +683,7 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
               case 9: terminal->mouse_tracking_mode = MOUSE_TRACKING_NONE; break;
               case 12: view->cursor_mode = CURSOR_SOLID; break;
               case 25: view->cursor_mode = CURSOR_HIDDEN; break;
-              case 1000: case 1002: case 1003: terminal->mouse_tracking_mode = MOUSE_TRACKING_NONE; break;
+              case 1000: case 1002: case 1003: terminal->mouse_tracking_mode = MOUSE_TRACKING_NONE; terminal->mouse_motion = 0; break;
               case 1006: terminal->mouse_sgr = 0; break;
               case 1004: terminal->reporting_focus = 0; break;
               case 1047: terminal_switch_buffer(terminal, VIEW_NORMAL_BUFFER); break;
@@ -1808,6 +1816,7 @@ static void terminal_reset_modes(terminal_t* terminal) {
   terminal->cursor_keys_mode = terminal->keypad_keys_mode = KEYS_MODE_NORMAL;
   terminal->mouse_tracking_mode = MOUSE_TRACKING_NONE;
   terminal->mouse_sgr = 0;
+  terminal->mouse_motion = 0;
   terminal->reporting_focus = 0;
   terminal->paste_mode = PASTE_NORMAL;
   terminal->buffered_sequence[0] = 0;
@@ -2115,11 +2124,13 @@ static int f_terminal_clear(lua_State* L) {
   return 0;
 }
 
+// terminal:mouse_tracking_mode(): nil, "x10", "normal" or "sgr" (the encoding);
+// and which motion is reported: nil, "button" (while a button is held) or "any"
 static int f_terminal_mouse_tracking_mode(lua_State* L) {
   terminal_t* terminal = lua_toterminal(L, 1);
   switch (terminal->mouse_tracking_mode) {
-    case MOUSE_TRACKING_NONE: lua_pushnil(L); break;
-    case MOUSE_TRACKING_X10: lua_pushliteral(L, "x10"); break;
+    case MOUSE_TRACKING_NONE: lua_pushnil(L); return 1;
+    case MOUSE_TRACKING_X10: lua_pushliteral(L, "x10"); return 1;
     case MOUSE_TRACKING_NORMAL:
       if (terminal->mouse_sgr)
         lua_pushliteral(L, "sgr");
@@ -2127,7 +2138,12 @@ static int f_terminal_mouse_tracking_mode(lua_State* L) {
         lua_pushliteral(L, "normal");
     break;
   }
-  return 1;
+  switch (terminal->mouse_motion) {
+    case 1: lua_pushliteral(L, "button"); break;
+    case 2: lua_pushliteral(L, "any"); break;
+    default: lua_pushnil(L); break;
+  }
+  return 2;
 }
 
 static const luaL_Reg terminal_api[] = {

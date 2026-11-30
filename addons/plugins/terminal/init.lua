@@ -823,8 +823,10 @@ function TerminalView:on_mouse_pressed(button, x, y, clicks)
       self.terminal:input("\x1B[M" .. string.char(32) .. string.char(32 + col + 1) .. string.char(32 + row + 1) )
     elseif not inverted and self.terminal:mouse_tracking_mode() == "normal" then
       self.terminal:input("\x1B[M" .. string.char(32) .. string.char(32 + col + 1) .. string.char(32 + row + 1) )
+      self.mouse_held, self.mouse_cell = true, { col, row }
     elseif not inverted and self.terminal:mouse_tracking_mode() == "sgr" then
       self.terminal:input("\x1B[<0;" .. (col+1) .. ";" .. (row+1) .. "M" )
+      self.mouse_held, self.mouse_cell = true, { col, row }
     else
       if clicks % 4 == 1 then
         self.selection = nil
@@ -854,6 +856,27 @@ function TerminalView:on_mouse_moved(x, y, dx, dy)
   end
   self.mouse_x = x
   self.mouse_y = y
+  -- motion to the program, by cell: while the button pressed in it is held
+  -- (button-event tracking: a drag, e.g. selecting in a full-screen program),
+  -- or always (any-event)
+  local mode, motion
+  if self.terminal then mode, motion = self.terminal:mouse_tracking_mode() end
+  if not self.pressing and not self.word_selecting and not self.row_selecting
+      and (motion == "any" or (motion == "button" and self.mouse_held)) then
+    local col, row = self:convert_coordinates(x, y)
+    col, row = math.min(col, self.columns - 1), math.min(row, self.lines - 1)
+    local last = self.mouse_cell
+    if not last or last[1] ~= col or last[2] ~= row then
+      self.mouse_cell = { col, row }
+      local code = 32 + (self.mouse_held and 0 or 3) -- motion, left button or none
+      if mode == "sgr" then
+        self.terminal:input("\x1B[<" .. code .. ";" .. (col+1) .. ";" .. (row+1) .. "M")
+      else
+        self.terminal:input("\x1B[M" .. string.char(32 + code) .. string.char(32 + col + 1) .. string.char(32 + row + 1))
+      end
+    end
+    return
+  end
   if self.pressing or self.word_selecting or self.row_selecting then
     if y < self.position.y then
       self.scrolling_offscreen = 1
@@ -903,6 +926,7 @@ function TerminalView:on_mouse_released(button, x, y)
   -- click in the treeview's menu opening a terminal tab under the pointer)
   if button == "left" and self.terminal then
     self.pressing = false
+    self.mouse_held = nil
     self.word_selecting = nil
     self.row_selecting = nil
     self.scrolling_offscreen = nil
