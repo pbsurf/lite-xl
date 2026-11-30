@@ -727,7 +727,18 @@ function TerminalView:draw()
               end
             end
             col = col + chars
-            x = renderer.draw_text(font, text, x, y + text_y, foreground)
+            if text:find("[\128-\255]") and text:ulen() then
+              -- a glyph from a fallback font can be wider or narrower than a
+              -- cell (※ is): each goes in its own cell, or the rest of the
+              -- row would shift
+              for ch in text:gmatch(utf8.charpattern) do
+                renderer.draw_text(font, ch, x, y + text_y, foreground)
+                x = x + space_width
+              end
+            else
+              renderer.draw_text(font, text, x, y + text_y, foreground)
+            end
+            x = self.position.x + padding_x + col * space_width
           end
         end
         offset = offset + length
