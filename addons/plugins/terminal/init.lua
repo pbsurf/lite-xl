@@ -1085,13 +1085,18 @@ function TerminalView:on_mouse_released(button, x, y)
   -- the release can come before the first update has spawned the terminal (a
   -- click in the treeview's menu opening a terminal tab under the pointer)
   if button == "left" and self.terminal then
+    -- reported if the press was: not one inverted (selecting text), nor a
+    -- ctrl+click on a link
+    local reported = self.mouse_held
     self.pressing = false
     self.mouse_held = nil
     self.word_selecting = nil
     self.row_selecting = nil
     self.scrolling_offscreen = nil
     local col, row = self:convert_coordinates(x, y)
-    if self.terminal:mouse_tracking_mode() == "normal" then
+    if not reported then
+      return
+    elseif self.terminal:mouse_tracking_mode() == "normal" then
       self.terminal:input("\x1B[M" .. string.char(32 + 3) .. string.char(32 + col + 1) .. string.char(32 + row + 1) )
     elseif self.terminal:mouse_tracking_mode() == "sgr" then
       self.terminal:input("\x1B[<0;" .. (col+1) .. ";" .. (row+1) .. "m")
