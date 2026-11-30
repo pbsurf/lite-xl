@@ -415,19 +415,26 @@ static void terminal_shift_buffer(terminal_t* terminal) {
   view->overflows[terminal->lines - 1] = 0;
 }
 
-static void terminal_switch_buffer(terminal_t* terminal, view_e view) {
-  terminal->current_view = view;
-  if (view == VIEW_ALTERNATE_BUFFER) {
-    memset(terminal->views[VIEW_ALTERNATE_BUFFER].buffer, 0, sizeof(buffer_char_t) * terminal->columns * terminal->lines);
-    memset(terminal->views[VIEW_ALTERNATE_BUFFER].overflows, 0, terminal->lines * sizeof(int));
-    terminal->views[VIEW_ALTERNATE_BUFFER].cursor_x = 0;
-    terminal->views[VIEW_ALTERNATE_BUFFER].cursor_y = 0;
-    terminal->views[VIEW_ALTERNATE_BUFFER].cursor_styling = LIBTERMINAL_NO_STYLING;
-    terminal->views[VIEW_ALTERNATE_BUFFER].cursor_styling_inversed = 0;
-    terminal->views[VIEW_ALTERNATE_BUFFER].scrolling_region_end = -1;
-    terminal->views[VIEW_ALTERNATE_BUFFER].scrolling_region_start = -1;
+// Switches between the normal and the alternate buffer (the alternate one cleared
+// on the way in); switching to the current one does nothing. As in xterm, the
+// cursor, its styling and the scrolling region are the terminal's and carry over.
+static void terminal_switch_buffer(terminal_t* terminal, view_e to) {
+  if (terminal->current_view == to)
+    return;
+  view_t* from = &terminal->views[terminal->current_view];
+  view_t* view = &terminal->views[to];
+  view->cursor_x = from->cursor_x;
+  view->cursor_y = from->cursor_y;
+  view->cursor_styling = from->cursor_styling;
+  view->cursor_styling_inversed = from->cursor_styling_inversed;
+  view->scrolling_region_start = from->scrolling_region_start;
+  view->scrolling_region_end = from->scrolling_region_end;
+  terminal->current_view = to;
+  if (to == VIEW_ALTERNATE_BUFFER) {
+    memset(view->buffer, 0, sizeof(buffer_char_t) * terminal->columns * terminal->lines);
+    memset(view->overflows, 0, terminal->lines * sizeof(int));
     for (int i = 0; i < 256; ++i)
-      terminal->views[VIEW_ALTERNATE_BUFFER].palette[i] = indexed_color(i);
+      view->palette[i] = indexed_color(i);
   }
 }
 
@@ -706,7 +713,11 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
               case 1006: terminal->mouse_sgr = 1; break;
               case 1004: terminal->reporting_focus = 1; break;
               case 1047: terminal_switch_buffer(terminal, VIEW_ALTERNATE_BUFFER); break;
-              case 1049: terminal_switch_buffer(terminal, VIEW_ALTERNATE_BUFFER); break;
+              // as xterm: the cursor saved (in the current buffer), then the switch
+              case 1049:
+                terminal_save_cursor(terminal, view);
+                terminal_switch_buffer(terminal, VIEW_ALTERNATE_BUFFER);
+              break;
               case 2004: terminal->paste_mode = PASTE_BRACKETED; ++terminal->paste_mode_count; break;
               default: unhandled = 1; break;
             }
@@ -731,7 +742,11 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
               case 1006: terminal->mouse_sgr = 0; break;
               case 1004: terminal->reporting_focus = 0; break;
               case 1047: terminal_switch_buffer(terminal, VIEW_NORMAL_BUFFER); break;
-              case 1049: terminal_switch_buffer(terminal, VIEW_NORMAL_BUFFER); break;
+              // as xterm: back to the normal buffer, and its saved cursor restored
+              case 1049:
+                terminal_switch_buffer(terminal, VIEW_NORMAL_BUFFER);
+                terminal_restore_cursor(terminal, &terminal->views[VIEW_NORMAL_BUFFER]);
+              break;
               case 2004: terminal->paste_mode = PASTE_NORMAL; break;
               default: unhandled = 1; break;
             }
