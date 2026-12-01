@@ -1116,16 +1116,17 @@ function StatusView:on_mouse_pressed(button, x, y, clicks)
 end
 
 
+function StatusView:on_mouse_left()
+  StatusView.super.on_mouse_left(self)
+  self.cursor = "arrow"
+  self.hovered_item = {}
+  tooltip.hover(self, nil)
+end
+
+
 function StatusView:on_mouse_moved(x, y, dx, dy)
   if not self.visible then return end
   StatusView.super.on_mouse_moved(self, x, y, dx, dy)
-
-  if y < self.position.y then
-    self.cursor = "arrow"
-    self.hovered_item = {}
-    tooltip.hover(self, nil)
-    return
-  end
 
   for _, item in ipairs(self.items) do
     if

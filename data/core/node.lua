@@ -67,16 +67,21 @@ function Node:on_mouse_moved(x, y, ...)
     self.hovered.x, self.hovered.y = x, y
     -- now, not at the next update: a tap moves and clicks in the same frame
     self:tab_hovered_update(x, y)
-    -- the view or the attachment, whichever is under the pointer: the other
-    -- one sees it leave
+    -- the view or the attachment, whichever is under the pointer (neither over
+    -- the tab bar): the other one sees it leave
     local view = self:get_view_overlapping_point(x, y)
-    if self.attachment then
-      if self.mouse_view and self.mouse_view ~= view then self.mouse_view:on_mouse_left() end
-      self.mouse_view = view
-    end
-    view:on_mouse_moved(x, y, ...)
+    local p, s = view.position, view.size
+    if x < p.x or y < p.y or x >= p.x + s.x or y >= p.y + s.y then view = nil end
+    if self.mouse_view and self.mouse_view ~= view then self.mouse_view:on_mouse_left() end
+    self.mouse_view = view
+    if view then view:on_mouse_moved(x, y, ...) end
   else
-    self:propagate("on_mouse_moved", x, y, ...)
+    -- only the side under the pointer: the views elsewhere saw it leave
+    -- (RootView calls on_mouse_left), and a drag goes to the view it began in
+    -- (RootView's mouse_capture)
+    local child = self.type == "hsplit" and (x < self.b.position.x and self.a or self.b)
+      or (y < self.b.position.y and self.a or self.b)
+    child:on_mouse_moved(x, y, ...)
   end
 end
 

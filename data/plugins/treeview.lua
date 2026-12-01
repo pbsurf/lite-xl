@@ -231,6 +231,13 @@ function TreeView:on_mouse_moved(px, py, ...)
 end
 
 
+function TreeView:on_mouse_left()
+  TreeView.super.on_mouse_left(self)
+  self.hovered_item = nil
+  tooltip.hover(self, nil)
+end
+
+
 ---The item at a point, if it's in the view.
 function TreeView:item_at(px, py)
   local p, s = self.position, self.size
