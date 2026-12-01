@@ -386,9 +386,9 @@ function TerminalView:get_cwd()
 end
 
 
--- Links, opened by ctrl+click: hyperlinks programs mark (OSC 8), and URLs, DOIs
--- and existing files' paths (path:line:col) in the text, found by the openurl
--- plugin if it's there. A link wrapped over rows is one.
+-- Links, opened by ctrl+click: hyperlinks programs mark (OSC 8), and URLs, DOIs,
+-- existing files' paths (path:line:col) and directories' in the text, found by
+-- the openurl plugin if it's there. A link wrapped over rows is one.
 
 local function get_openurl()
   if config.plugins.openurl == false then return nil end
@@ -416,11 +416,13 @@ local function file_uri_path(uri)
   return path
 end
 
--- an OSC 8 hyperlink as an openurl link: a file on this machine is a path
+-- an OSC 8 hyperlink as an openurl link: a file on this machine is a path, a
+-- directory a dir
 local function uri_link(uri)
   local path = file_uri_path(uri)
   local info = path and system.get_file_info(path)
   if info and info.type == "file" then return { kind = "path", target = path } end
+  if info and info.type == "dir" then return { kind = "dir", target = path } end
   return { kind = "url", target = uri }
 end
 

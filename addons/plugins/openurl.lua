@@ -6,7 +6,7 @@
 -- searches for the selection. Ported from a SciTE script (url.lua).
 --
 -- A binary file's path opens in the system's program for it (an image in the
--- image viewer); right click on a link for the other ways to open it, and to
+-- image viewer), a directory's (with a '/' in it) in the file manager; right click on a link for the other ways to open it, and to
 -- copy it. Other views find and open links with the module this returns (the
 -- terminal's).
 local core = require "core"
@@ -134,7 +134,8 @@ end
 -- characters of file paths; a path is a run of them with a '/' or a '.' in it
 local PATH_CHAR = "[%w_%-%.~+@/]"
 
--- the path of an existing file, absolute (or ~/) or relative to one of dirs
+-- the path of an existing file or directory, absolute (or ~/) or relative to one
+-- of dirs, and its type ("file" or "dir")
 local function resolve_path(dirs, name)
   name = common.home_expand(name)
   local candidates = {}
@@ -147,7 +148,9 @@ local function resolve_path(dirs, name)
   end
   for _, path in ipairs(candidates) do
     local info = system.get_file_info(path)
-    if info and info.type == "file" then return common.normalize_path(path) end
+    if info and (info.type == "file" or info.type == "dir") then
+      return common.normalize_path(path), info.type
+    end
   end
 end
 
@@ -155,7 +158,9 @@ end
 -- each frame while ctrl is held
 local last_key, last_path
 
--- a link to the existing file whose path contains byte col of text, if any
+-- a link to the existing file or directory whose path contains byte col of
+-- text, if any. A directory's needs a '/' and a name: not a sentence's period or
+-- a lone slash.
 local function path_at(text, col, dirs)
   if not text:sub(col, col):find(PATH_CHAR) then return end
   local s, e = col, col
@@ -169,8 +174,11 @@ local function path_at(text, col, dirs)
   local key = table.concat({ table.concat(dirs, "\1"), s, e, text }, "\0")
   if key ~= last_key then
     last_key, last_path = key, nil
-    local target = resolve_path(dirs, name)
-    if target then
+    local target, type = resolve_path(dirs, name)
+    if type == "dir" and (not name:find("/") or name:find("^[./~]*$")) then target = nil end
+    if type == "dir" and target then
+      last_path = { start = s, stop = e, kind = "dir", target = target }
+    elseif target then
       last_path = { start = s, stop = e, kind = "path", target = target }
       -- compilers' and debuggers' file:line:col
       local suffix, l, c = text:match("^(:(%d+):?(%d*))", e + 1)
@@ -186,11 +194,11 @@ end
 local openurl = {}
 
 ---A link in a text: `kind` is "url", "host" (a URL without protocol), "doi",
----"wiki" or "path"; `target` is what it opens (for a path, the file's absolute
----path); `start` and `stop` are its first and last bytes; a path's `line` and
+---"wiki", "path" (a file's) or "dir" (a directory's); `target` is what it opens
+---(for a path or dir, the absolute path); `start` and `stop` are its first and last bytes; a path's `line` and
 ---`col` are where to go in the file (path:line:col), if given.
 ---@class plugins.openurl.link
----@field kind "url"|"host"|"doi"|"wiki"|"path"
+---@field kind "url"|"host"|"doi"|"wiki"|"path"|"dir"
 ---@field target string
 ---@field start integer
 ---@field stop integer
@@ -198,7 +206,7 @@ local openurl = {}
 ---@field col integer?
 
 ---The link containing byte col of text, if any. A path is a link if it's an
----existing file's: absolute (or ~/), or relative to one of dirs.
+---existing file's or directory's (with a '/' in it): absolute (or ~/), or relative to one of dirs.
 ---@param text string
 ---@param col integer
 ---@param dirs string[]
@@ -363,9 +371,40 @@ function openurl.open_external(path)
   if not ok then core.error("Can't open %s: %s", path, err) end
 end
 
+-- whether a program is on PATH
+local function on_path(name)
+  for dir in (os.getenv("PATH") or ""):gmatch("[^:]+") do
+    if system.get_file_info(dir .. "/" .. name) then return true end
+  end
+  return false
+end
+
+---Opens a directory in the system's file manager. On Linux, through the
+---FileManager1 D-Bus interface (Thunar, Nautilus, Dolphin, Nemo...): the
+---default program for directories may be an editor whose desktop file claims
+---them; else, or if that fails, the system's default (xdg-open).
+---@param path string
+function openurl.open_folder(path)
+  core.log("Opening %s", path)
+  if PLATFORM == "Linux" and on_path("dbus-send") then
+    core.add_thread(function()
+      local proc = process.start({ "dbus-send", "--session", "--print-reply",
+        "--dest=org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+        "org.freedesktop.FileManager1.ShowFolders",
+        -- file_url encodes ',' (array:string's separator)
+        "array:string:" .. file_url(path), "string:" }, {
+        stdout = process.REDIRECT_DISCARD, stderr = process.REDIRECT_DISCARD })
+      while proc:running() do coroutine.yield(0.05) end
+      if proc:returncode() ~= 0 then openurl.open_external(path) end
+    end)
+  else
+    openurl.open_external(path)
+  end
+end
+
 ---Opens a link: a file in the editor (a binary one, without a line to go to,
 ---in the system's program for it, unless it's a program), the rest in the
----browser; `how` overrides where a file opens. A wiki link's file is looked for in dir (default: the
+---browser, a directory in the file manager; `how` overrides where a file opens. A wiki link's file is looked for in dir (default: the
 ---project's), then its parents.
 ---@param link plugins.openurl.link
 ---@param dir string?
@@ -377,6 +416,8 @@ function openurl.open(link, dir, how)
     else
       openurl.open_file(link.target, link.line, link.col)
     end
+  elseif link.kind == "dir" then
+    openurl.open_folder(link.target)
   elseif link.kind == "wiki" then
     open_wiki(dir or core.project_dir, link.target)
   elseif link.kind == "url" then
@@ -388,15 +429,20 @@ function openurl.open(link, dir, how)
   end
 end
 
----The context menu's rows for a link, ending in a divider: Open, the other
+---The context menu's rows for a link, ending in a divider: Open (a directory's:
+---in the file manager), for a file the other
 ---way to open a file (the editor for one Open gives the system's program,
 ---else that program; a program is run then), and Copy.
 ---@param link plugins.openurl.link
 ---@param dir string?
 ---@return core.contextmenu.item[]
 function openurl.menu_items(link, dir)
-  local rows = { { text = "Open", command = function() openurl.open(link, dir) end } }
-  if link.kind == "path" then
+  local rows = { { text = link.kind == "dir" and "Open in File Manager" or "Open",
+    command = function() openurl.open(link, dir) end } }
+  if link.kind == "dir" then
+    table.insert(rows, { text = "Copy Path",
+      command = function() system.set_clipboard(link.target) end })
+  elseif link.kind == "path" then
     if openurl.opens_externally(link) then
       table.insert(rows, { text = "Open in Editor",
         command = function() openurl.open(link, dir, "editor") end })

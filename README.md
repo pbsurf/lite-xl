@@ -210,8 +210,8 @@ another repository's version, uninstalls removing dependents under `--assume-yes
   shell prompt ctrl+b, ctrl+p and ctrl+n are the editor's (tree view, find file,
   new document); full-screen programs (vim, less, tmux) get them. alt+letter sends
   Meta unless the editor uses it in a terminal (alt+t, alt+i/j/k/l). ctrl+click
-  opens links: hyperlinks programs mark (OSC 8), and with openurl the URLs and
-  files' paths (`path:line:col`) in the output. Right click for Copy, Paste, Find
+  opens links: hyperlinks programs mark (OSC 8), and with openurl the URLs,
+  files' paths (`path:line:col`) and directories' in the output. Right click for Copy, Paste, Find
   and Clear; the tab's menu has Rename and Duplicate. Its C
   module is built by our CMake build, into the build's `addons/`.
 * **spellcheck:** spell checking with hunspell (`/usr/share/hunspell/en_US` by
@@ -227,8 +227,10 @@ another repository's version, uninstalls removing dependents under `--assume-yes
   jumps to the heading), or the path of an existing file, with an optional
   `:line:col` (relative to the file's directory or a project directory); a binary
   file opens in the system's program for it, unless it's a program (an
-  executable, or on Windows a script or shortcut), which opens in the editor. Right click on a link for Open in
-  Editor (or in Default App) and Copy. Links are
+  executable, or on Windows a script or shortcut), which opens in the editor; a
+  directory's path (with a `/` in it) opens in the file manager. Right click on
+  a link for Open in Editor (or in Default App) and Copy.
+  Links are
   underlined unless `underline = false`. With ctrl held, what ctrl+click would open
   is underlined, including lsp's go-to-definition targets. "Search Web" in the
   context menu searches for the selection (`search_url`).
