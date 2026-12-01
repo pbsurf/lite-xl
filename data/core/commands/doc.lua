@@ -381,8 +381,13 @@ local commands = {
 
   ["doc:select-lines"] = function(dv)
     for idx, line1, _, line2 in dv.doc:get_selections(true) do
-      append_line_if_last_line(line2)
-      dv.doc:set_selections(idx, line1, 1, line2 + 1, 1)
+      -- the last line has no newline to include: select to its end
+      -- rather than inserting one (as DocView:select_whole_lines)
+      if line2 >= #dv.doc.lines then
+        dv.doc:set_selections(idx, line1, 1, line2, #dv.doc.lines[line2])
+      else
+        dv.doc:set_selections(idx, line1, 1, line2 + 1, 1)
+      end
     end
   end,
 
