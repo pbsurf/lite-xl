@@ -229,7 +229,7 @@ another repository's version, uninstalls removing dependents under `--assume-yes
   file opens in the system's program for it, unless it's a program (an
   executable, or on Windows a script or shortcut), which opens in the editor; a
   directory's path (with a `/` in it) opens in the file manager. Right click on
-  a link for Open in Editor (or in Default App) and Copy.
+  a link for Open in Editor (or in Default App, except for programs) and Copy.
   Links are
   underlined unless `underline = false`. With ctrl held, what ctrl+click would open
   is underlined, including lsp's go-to-definition targets. "Search Web" in the

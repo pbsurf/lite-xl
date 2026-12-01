@@ -432,7 +432,7 @@ end
 ---The context menu's rows for a link, ending in a divider: Open (a directory's:
 ---in the file manager), for a file the other
 ---way to open a file (the editor for one Open gives the system's program,
----else that program; a program is run then), and Copy.
+---else that program, but not for a program, which it would run), and Copy.
 ---@param link plugins.openurl.link
 ---@param dir string?
 ---@return core.contextmenu.item[]
@@ -446,7 +446,8 @@ function openurl.menu_items(link, dir)
     if openurl.opens_externally(link) then
       table.insert(rows, { text = "Open in Editor",
         command = function() openurl.open(link, dir, "editor") end })
-    else
+    elseif not openurl.is_executable(link.target) then
+      -- (a program's default app runs it)
       table.insert(rows, { text = "Open in Default App",
         command = function() openurl.open(link, dir, "external") end })
     end
