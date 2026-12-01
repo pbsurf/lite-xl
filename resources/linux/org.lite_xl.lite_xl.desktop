@@ -7,4 +7,4 @@ Icon=lite-xl
 Terminal=false
 StartupWMClass=LiteXL
 Categories=Development;IDE;
-MimeType=text/plain;inode/directory;
+MimeType=text/plain;text/x-csrc;text/x-chdr;text/x-c++src;text/x-c++hdr;text/css;text/javascript;application/json;text/x-lua;text/markdown;text/x-python;text/x-python3;application/x-shellscript;text/x-makefile;text/x-cmake;application/x-yaml;application/toml;

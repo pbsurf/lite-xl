@@ -444,6 +444,15 @@ xdg-desktop-menu forceupdate
 
 You may need to logout and login again to see icon in app launcher.
 
+To make Lite XL the default program for text files (its desktop file lists the
+types it can open; this makes it the default for them):
+
+```sh
+xdg-mime default org.lite_xl.lite_xl.desktop text/plain text/markdown \
+  text/x-csrc text/x-chdr text/x-c++src text/x-c++hdr text/x-python text/x-lua \
+  text/css text/javascript application/json application/x-shellscript
+```
+
 To uninstall just run:
 
 ```sh
