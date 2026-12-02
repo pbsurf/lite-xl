@@ -14,9 +14,11 @@ local shapes = require "libraries.shapes"
 local breakpoints = require "plugins.debug.breakpoints"
 local Session = require "plugins.debug.session"
 local Gdb = require "plugins.debug.gdb"
+local Dbgeng = require "plugins.debug.dbgeng"
 local hover = require "plugins.debug.hover"
 
----Debugger: runs the program under gdb, in a terminal tab of its own, with
+---Debugger: runs the program under gdb (on Windows, Windows' debugger engine,
+---dbgeng, as cdb and WinDbg do), in a terminal tab of its own, with
 ---breakpoints in the gutter, the line it stopped at marked, and its call stack
 ---and variables in tabs. Those are ordinary tabs: in the bottom panel at
 ---first, and kept where they're dragged, the panel's split too (the workspace
@@ -28,9 +30,23 @@ local hover = require "plugins.debug.hover"
 local debug = {}
 
 config.plugins.debug = common.merge({
-  -- the debugger's executable, and arguments before the program's
+  -- "gdb", or "dbgeng" (Windows' debugger engine, for programs built with MSVC
+  -- or clang-cl, with PDBs)
+  backend = PLATFORM == "Windows" and "dbgeng" or "gdb",
+  -- gdb's executable, and arguments before the program's
   gdb = "gdb",
   gdb_arguments = {},
+  -- dbgeng: the directory of the dbgeng.dll to use; nil for the Debugging
+  -- Tools for Windows' if installed, else Windows' own
+  dbgeng_dir = nil,
+  -- dbgeng: where symbols are looked for (as .sympath); nil for
+  -- _NT_SYMBOL_PATH, else Microsoft's symbol server (for Windows' DLLs and the
+  -- C runtime), cached in %LOCALAPPDATA%\dbg\sym. The program's PDB is found
+  -- without it.
+  symbol_path = nil,
+  -- dbgeng: the program in a console window of its own (for one that wants a
+  -- real console), rather than the Program tab
+  new_console = false,
   -- syntax names of the files that get a breakpoint column
   breakpoint_syntaxes = {
     "C", "C++", "Objective-C", "D", "Go", "Rust", "Fortran", "Zig", "Odin", "Nim", "Assembly",
@@ -39,7 +55,11 @@ config.plugins.debug = common.merge({
   -- folded in the call stack
   just_my_code = true,
   -- globs (gdb's `skip -gfi`) of files not stepped into; * doesn't match /
+  -- (with dbgeng, ** does; and code whose source isn't there is skipped too)
   skip_files = (function()
+    if PLATFORM == "Windows" then
+      return { "**\\Microsoft Visual Studio\\**", "**\\Windows Kits\\**" }
+    end
     local t = {}
     for depth = 1, 6 do table.insert(t, "/usr/include" .. string.rep("/*", depth)) end
     return t
@@ -300,9 +320,17 @@ function debug.start(options)
     core.error("debug: %s doesn't exist (not built?)", options.program)
     return nil
   end
-  options.debugger = options.debugger or config.plugins.debug.gdb
-  options.debugger_arguments = options.debugger_arguments or config.plugins.debug.gdb_arguments
-  options.skip_files = options.skip_files or config.plugins.debug.skip_files
+  local conf = config.plugins.debug
+  local backend = (options.backend or conf.backend) == "dbgeng" and Dbgeng or Gdb
+  if backend == Gdb then
+    options.debugger = options.debugger or conf.gdb
+    options.debugger_arguments = options.debugger_arguments or conf.gdb_arguments
+  else
+    options.engine_dir = options.engine_dir or conf.dbgeng_dir
+    options.symbol_path = options.symbol_path or conf.symbol_path
+    if options.new_console == nil then options.new_console = conf.new_console end
+  end
+  options.skip_files = options.skip_files or conf.skip_files
 
   show_views()
   local program = debug.find_view("program")
@@ -310,7 +338,7 @@ function debug.start(options)
     options.tty = program:open_pty()
     program:write(dim_sgr() .. "$ " .. command_line(options) .. "\x1b[0m\r\n")
   end
-  local session = Session(Gdb, options)
+  local session = Session(backend, options)
   debug.session = session
   session.on_event = on_event
   -- without a pty, the program's output comes from gdb

@@ -57,7 +57,7 @@ end
 ---@param callback? fun(class: string, results: table)
 function Gdb:send(command, callback)
   if not self.proc then
-    if callback then callback("error", { msg = "gdb isn't running" }) end
+    if callback then callback("error", { msg = self.name .. " isn't running" }) end
     return
   end
   local token = self.next_token
@@ -119,6 +119,8 @@ local function frame_of(t)
     from = t.from,
   }
 end
+
+Gdb.frame_of = frame_of
 
 local function stop_description(r)
   local reason = r.reason
@@ -255,7 +257,7 @@ function Gdb:read_loop()
   local pending = self.pending
   self.pending = {}
   for _, callback in pairs(pending) do
-    if callback then callback("error", { msg = "gdb exited" }) end
+    if callback then callback("error", { msg = self.name .. " exited" }) end
   end
   self.on_event("ended", { code = proc:returncode() })
 end

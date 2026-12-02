@@ -422,6 +422,20 @@ if(WIN32 AND LITE_CONPTY)
   add_custom_target(conpty ALL DEPENDS ${_conpty_files})
 endif()
 
+# The debug plugin's dbgeng backend: dbgeng-mi.exe, which runs Windows' debugger engine
+# (dbgeng.dll, loaded at run time: the Debugging Tools for Windows' if there, else Windows' own).
+if(WIN32 AND MSVC)
+  enable_language(CXX)
+  add_executable(dbgeng_mi addons/plugins/debug/dbgeng-mi.cpp)
+  set_target_properties(dbgeng_mi PROPERTIES
+    OUTPUT_NAME dbgeng-mi
+    CXX_STANDARD 17
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/addons/plugins/debug")
+  target_compile_definitions(dbgeng_mi PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+  target_compile_options(dbgeng_mi PRIVATE /utf-8 /EHsc /W3)
+  target_link_options(dbgeng_mi PRIVATE /DEBUG)
+endif()
+
 # spellcheck's hunspell module, with hunspell (C++) fetched and built statically into it.
 # Dictionaries aren't part of it: InstallAddons.cmake downloads en_US into the user dir.
 option(LITE_SPELLCHECK "Build the spellcheck plugin's hunspell module" ON)

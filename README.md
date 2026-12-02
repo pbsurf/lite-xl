@@ -308,9 +308,12 @@ commit wanted. Ours:
   the exception as its message, the other frames notes; f4 goes there, as for
   ruff's and ty's messages. VS Code's `debugpy` launch configurations run the
   same way.
-* **debug:** a debugger (gdb), written for following what code does as much as
-  for finding bugs. The program runs in a terminal tab of its own (a pty from the
-  terminal plugin), so it reads the keyboard; f5 builds the target and starts it,
+* **debug:** a debugger (gdb; on Windows, Windows' debugger engine, dbgeng, as
+  in cdb and WinDbg, for programs built with MSVC or clang-cl), written for
+  following what code does as much as for finding bugs. The program runs in a
+  terminal tab of its own (a pty from the terminal plugin; on Windows its
+  output and a line at a time of input go through pipes), so it reads the
+  keyboard; f5 builds the target and starts it,
   f10 / f11 / f12 step over / into / out, ctrl+f8 runs to the cursor, f9 or a
   click in the gutter sets a breakpoint (kept per project, following edits;
   a right-click there or in Breakpoints gives one a condition or hit count).
@@ -326,7 +329,10 @@ commit wanted. Ours:
   `head->next->value`; a selection as is), in place of the language server's
   hover popups. The views are ordinary tabs: in the bottom panel at first, kept
   where they're dragged. Scriptable from
-  Lua (`require("plugins.debug").session`).
+  Lua (`require("plugins.debug").session`). With dbgeng, values come from the
+  debugger data model (dx's), so natvis views show (the STL's containers), and
+  symbols for Windows' DLLs from Microsoft's symbol server (cached in
+  `%LOCALAPPDATA%\dbg\sym`; `config.plugins.debug.symbol_path` sets another).
 * **cells:** Python `# %%` cells run in a REPL in a bottom panel tab, one per
   project, keeping its state: IPython if the interpreter has it, else python
   (as build finds it). ctrl+enter runs

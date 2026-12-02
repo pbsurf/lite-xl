@@ -8,7 +8,8 @@ local TerminalView = require("plugins.terminal").class
 ---debugger runs the program, so it reads the keyboard as in a shell. Its
 ---output stays there from session to session, each starting with a header.
 ---On Windows (no pty to give) the program's output comes from the debugger and
----is written to it.
+---is written to it, and what's typed is edited here, a line at a time, and
+---sent to its input (a pipe) at Enter.
 ---@class debug.programview : core.view
 local ProgramView = TerminalView:extend()
 ProgramView.close_on_exit = false
@@ -79,6 +80,7 @@ end
 ---none (Windows).
 ---@return string?
 function ProgramView:open_pty()
+  self.line = ""
   local terminal = self:get_terminal()
   if self.pty_source then core.unwatch_readable(self.pty_source) end
   local ok, tty = pcall(terminal.open_pty, terminal)
@@ -109,12 +111,35 @@ end
 -- typing goes to the program while there's one
 function ProgramView:accepts_input()
   local session = debug().session
-  return self.tty ~= nil and session ~= nil and session.state ~= "ended"
+  if not session or session.state == "ended" then return false end
+  return self.tty ~= nil or (session.capabilities.input and session.backend.input ~= nil)
 end
 
+-- the line being typed for a program without a pty
+ProgramView.line = ""
+
 function ProgramView:input(text)
-  if self:accepts_input() then return ProgramView.super.input(self, text) end
-  return false
+  if not self:accepts_input() then return false end
+  if self.tty then return ProgramView.super.input(self, text) end
+  -- keys sending escape sequences (arrows...) do nothing
+  if text:find("^\x1b") then return true end
+  local backend = debug().session.backend
+  for c in text:gmatch(utf8.charpattern) do
+    if c == "\r" or c == "\n" then
+      self:write("\r\n")
+      backend:input(self.line .. "\n")
+      self.line = ""
+    elseif c == "\x7f" or c == "\b" then
+      if #self.line > 0 then
+        self.line = self.line:gsub(utf8.charpattern .. "$", "")
+        self:write("\b \b")
+      end
+    elseif c:byte() >= 32 then
+      self.line = self.line .. c
+      self:write(c)
+    end
+  end
+  return true
 end
 
 function ProgramView:get_cursor()

@@ -55,8 +55,8 @@ set(UPSTREAM_DEFAULT json bracketmatch language_make)
 # the native modules of ours, built into <build>/addons/plugins/<add-on>: <add-on>|<module>
 set(NATIVE "terminal|libterminal" "spellcheck|hunspell")
 # files the build puts beside a native module, installed with it when they're there:
-# <add-on>|<file>  (terminal: Windows Terminal's ConPTY)
-set(NATIVE_EXTRA "terminal|conpty.dll" "terminal|OpenConsole.exe")
+# <add-on>|<file>  (terminal: Windows Terminal's ConPTY; debug: its dbgeng backend's helper)
+set(NATIVE_EXTRA "terminal|conpty.dll" "terminal|OpenConsole.exe" "debug|dbgeng-mi.exe")
 
 # ---- our add-ons, from the manifest ------------------------------------------------------
 file(READ "${SRC}/manifest.json" manifest)
