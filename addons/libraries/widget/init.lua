@@ -1201,16 +1201,7 @@ end
 ---@param new_scale number
 ---@param prev_scale number
 function Widget:on_scale_change(new_scale, prev_scale)
-  local font_type = type(self.font)
-  if
-    font_type == "userdata"
-    or
-    (font_type == "table" and not self.font.container)
-  then
-    self.font:set_size(
-      self.font:get_size() * (new_scale / prev_scale)
-    )
-  end
+  -- (fonts follow the scale by themselves: the renderer draws them scaled)
 end
 
 ---Registers a new animation to be ran on the update cycle.

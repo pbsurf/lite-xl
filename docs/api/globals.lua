@@ -13,7 +13,8 @@ ARCH = "Architecture-OperatingSystem"
 ---@type string | "Windows" | "Mac OS X" | "Linux" | "iOS" | "Android"
 PLATFORM = "Operating System"
 
----The current text or ui scale.
+---The current UI scale: sizes in pixels are multiplied by it, except font sizes,
+---which the renderer scales (renderer.set_font_scale, kept equal to SCALE).
 ---@type number
 SCALE = 1.0
 

@@ -56,7 +56,7 @@ config.plugins.nerdicons = common.merge({
   }
 }, config.plugins.nerdicons)
 
-local icon_font = renderer.font.load(nerdfonts_symbols.path, 18.5 * SCALE)
+local icon_font = renderer.font.load(nerdfonts_symbols.path, 18.5)
 local map = nerdfonts_symbols.utf8
 local chevron_width = icon_font:get_width(map["oct-chevron_down"])
 
@@ -64,7 +64,7 @@ local chevron_width = icon_font:get_width(map["oct-chevron_down"])
 -- name -> character
 local own_icons = { ["h-hexagon"] = "\u{e000}" }
 local own_font = renderer.font.load(
-  debug.getinfo(1, "S").source:match("^@(.*)[/\\]") .. PATHSEP .. "icons.ttf", 18.5 * SCALE)
+  debug.getinfo(1, "S").source:match("^@(.*)[/\\]") .. PATHSEP .. "icons.ttf", 18.5)
 local previous_scale = SCALE
 
 
@@ -192,11 +192,9 @@ end
 
 local nerdicons = {}
 
--- the fonts follow the scale
+-- the fonts follow the scale (the renderer's), the chevron's width with them
 local function update_scale()
   if previous_scale ~= SCALE then
-    icon_font:set_size(icon_font:get_size() * (SCALE / previous_scale))
-    own_font:set_size(own_font:get_size() * (SCALE / previous_scale))
     chevron_width = icon_font:get_width(map["oct-chevron_down"])
     previous_scale = SCALE
   end

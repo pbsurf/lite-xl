@@ -33,8 +33,12 @@ renderer.font = {}
 ---
 ---Create a new font object.
 ---
+---Font sizes are unscaled: a font is drawn at its size times the font scale
+---(`renderer.set_font_scale`, kept at SCALE), so e.g. `renderer.font.load(path, 15)`
+---draws 15 px text at a scale of 1 and 30 px at 2, and follows a change of scale.
+---
 ---@param path string
----@param size number
+---@param size number Unscaled, in pixels at a scale of 1.
 ---@param options? renderer.fontoptions
 ---
 ---@return renderer.font
@@ -98,13 +102,13 @@ function renderer.font:get_width(text) end
 function renderer.font:get_height() end
 
 ---
----Get the current size of the font.
+---Get the current size of the font, unscaled (multiply by SCALE for pixels).
 ---
 ---@return number
 function renderer.font:get_size() end
 
 ---
----Set a new size for the font.
+---Set a new size for the font, unscaled.
 ---
 ---@param size number
 function renderer.font:set_size(size) end
@@ -122,6 +126,19 @@ function renderer.font:get_path() end
 ---
 ---@param enable boolean
 function renderer.show_debug(enable) end
+
+---
+---Get the scale fonts are drawn at: their size times it, in pixels.
+---
+---@return number
+function renderer.get_font_scale() end
+
+---
+---Set the scale fonts are drawn at, re-rasterizing every font. The core keeps it
+---at SCALE (start.lua, the scale plugin); set them together.
+---
+---@param scale number
+function renderer.set_font_scale(scale) end
 
 ---
 ---Get the size of the screen area been rendered.

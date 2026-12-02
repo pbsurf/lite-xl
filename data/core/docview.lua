@@ -211,11 +211,11 @@ function DocView:start_max_line_width_scan(estimate)
 end
 
 
--- Rescans when the font, its size (zoom changes it in place) or the tab size
+-- Rescans when the font, its size in pixels (zoom changes it in place) or the tab size
 -- changes, or after the document is reloaded.
 function DocView:get_max_line_width()
   local font = self:get_font()
-  local font_size = font:get_size()
+  local font_size = font:get_size() * SCALE
   local _, indent_size = self.doc:get_indent_info()
   if not self.max_line_width
     or font ~= self.max_line_width_font

@@ -19,7 +19,7 @@ local Label = require "libraries.widget.label"
 ---@field private buttons widget.button[]
 local MessageBox = Widget:extend()
 
-MessageBox.icon_huge_font = style.icon_font:copy(50 * SCALE)
+MessageBox.icon_huge_font = style.icon_font:copy(50)
 
 MessageBox.ICON_ERROR = "X"
 MessageBox.ICON_INFO = "i"
@@ -58,7 +58,6 @@ function MessageBox:new(parent, title, message, icon, icon_color)
   self.icon = Label(self, "")
   self.message = Label(self, "")
   self.buttons = {}
-  self.last_scale = SCALE
 
   self:set_title(title or "")
   self:set_message(message or "")
@@ -172,11 +171,7 @@ function MessageBox:on_close(button_id, button) self:hide() end
 function MessageBox:update()
   if not MessageBox.super.update(self) then return false end
 
-  if self.last_scale ~= SCALE then
-    MessageBox.icon_huge_font = style.icon_font:copy(50 * SCALE)
-    self.last_scale = SCALE
-    self.icon.label[1] = MessageBox.icon_huge_font
-  elseif self.updated then
+  if self.updated then
     self.updated = true
     return
   end

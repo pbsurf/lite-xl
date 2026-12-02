@@ -113,13 +113,14 @@ typedef struct {
 } GlyphMap;
 
 typedef struct RenFont {
+  struct RenFont *prev, *next; // in all_fonts
   FT_Face face;
   CharMap charmap;
   GlyphMap glyphs;
 #ifdef LITE_USE_SDL_RENDERER
   int scale;
 #endif
-  float size, space_advance;
+  float size, space_advance; // size: logical, rasterized at size * font_scale
   float letter_spacing, letter_spacing_px; // extra advance per character: em, and in pixels at this size
   unsigned short baseline, height, tab_size;
   unsigned short underline_thickness;
@@ -128,6 +129,12 @@ typedef struct RenFont {
   unsigned char style;
   char path[];
 } RenFont;
+
+// Every font loaded, so that a change of font_scale reaches them all
+static RenFont *all_fonts;
+// Fonts are rasterized at their size times this (the UI scale, SCALE in Lua), so
+// sizes are given unscaled, and a change of scale needs no font to be reloaded
+static float font_scale = 1;
 
 #ifdef LITE_USE_SDL_RENDERER
 void update_font_scale(RenWindow *window_renderer, RenFont **fonts) {
@@ -281,7 +288,7 @@ static SDL_Surface *font_allocate_glyph_surface(RenFont *font, FT_GlyphSlot slot
     // allocate a new surface array, and a surface
     int h = FONT_HEIGHT_OVERFLOW_PX + (double) font->face->size->metrics.height / 64.0f;
     if (h <= FONT_HEIGHT_OVERFLOW_PX) h += slot->bitmap.rows;
-    if (h <= FONT_HEIGHT_OVERFLOW_PX) h += font->size;
+    if (h <= FONT_HEIGHT_OVERFLOW_PX) h += font->size * font_scale;
     int depth = 0;
     SDL_PixelFormat format = glyphformat_to_pixelformat(glyph_format, &depth);
     atlas->surfaces = check_alloc(SDL_realloc(atlas->surfaces, sizeof(SDL_Surface *) * (atlas->nsurface + 1)));
@@ -453,18 +460,21 @@ static void font_file_close(FT_Stream stream) {
 
 static int font_set_face_metrics(RenFont *font, FT_Face face) {
   FT_Error err;
-  float pixel_size = font->size;
+  const float size = font->size * font_scale; // in window coordinates
+  float pixel_size = size;
   #ifdef LITE_USE_SDL_RENDERER
   pixel_size *= font->scale;
   #endif
-  if ((err = FT_Set_Pixel_Sizes(face, 0, (int) pixel_size)) != 0)
+  // truncated to whole pixels, but not below a product of size and scale that
+  // lands a rounding error short of one (20 * 1.15 is 22.99999...)
+  if ((err = FT_Set_Pixel_Sizes(face, 0, (int) (pixel_size + 0.001f))) != 0)
     return err;
 
   font->face = face;
   if(FT_IS_SCALABLE(face)) {
-    font->height = (short)((face->height / (float)face->units_per_EM) * font->size);
-    font->baseline = (short)((face->ascender / (float)face->units_per_EM) * font->size);
-    font->underline_thickness = (unsigned short)((face->underline_thickness / (float)face->units_per_EM) * font->size);
+    font->height = (short)((face->height / (float)face->units_per_EM) * size);
+    font->baseline = (short)((face->ascender / (float)face->units_per_EM) * size);
+    font->underline_thickness = (unsigned short)((face->underline_thickness / (float)face->units_per_EM) * size);
   } else {
     font->height = (short) font->face->size->metrics.height / 64.0f;
     font->baseline = (short) font->face->size->metrics.ascender / 64.0f;
@@ -511,6 +521,9 @@ RenFont* ren_font_load(RenWindow *window_renderer, const char* path, float size,
     goto failure;
   if ((err = font_set_face_metrics(font, face)) != 0)
     goto failure;
+  font->next = all_fonts;
+  if (all_fonts) all_fonts->prev = font;
+  all_fonts = font;
   return font;
 
 stream_failure:
@@ -540,6 +553,9 @@ const char* ren_font_get_path(RenFont *font) {
 }
 
 void ren_font_free(RenFont* font) {
+  if (font->prev) font->prev->next = font->next;
+  else all_fonts = font->next;
+  if (font->next) font->next->prev = font->prev;
   font_clear_glyph_cache(font);
   // free codepoint cache as well
   for (int i = 0; i < CHARMAP_ROW; i++) {
@@ -584,6 +600,19 @@ void ren_font_group_set_size(RenWindow *window_renderer, RenFont **fonts, float 
     fonts[i]->scale = surface_scale;
     #endif
     font_set_face_metrics(fonts[i], fonts[i]->face);
+  }
+}
+
+float ren_get_font_scale(void) {
+  return font_scale;
+}
+
+void ren_set_font_scale(float scale) {
+  if (scale == font_scale) return;
+  font_scale = scale;
+  for (RenFont *font = all_fonts; font; font = font->next) {
+    font_clear_glyph_cache(font);
+    font_set_face_metrics(font, font->face);
   }
 }
 

@@ -3,6 +3,8 @@ VERSION = "@PROJECT_VERSION@"
 MOD_VERSION = "3"
 
 SCALE = tonumber(os.getenv("LITE_SCALE") or os.getenv("GDK_SCALE") or os.getenv("QT_SCALE_FACTOR")) or SCALE or 1
+-- fonts are drawn at their size times this: font sizes are unscaled
+renderer.set_font_scale(SCALE)
 PATHSEP = package.config:sub(1, 1)
 
 EXEDIR = EXEFILE:match("^(.+)[/\\][^/\\]+$")

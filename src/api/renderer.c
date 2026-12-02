@@ -241,6 +241,18 @@ static int f_font_set_size(lua_State *L) {
   return 0;
 }
 
+static int f_get_font_scale(lua_State *L) {
+  lua_pushnumber(L, ren_get_font_scale());
+  return 1;
+}
+
+static int f_set_font_scale(lua_State *L) {
+  float scale = luaL_checknumber(L, 1);
+  luaL_argcheck(L, scale > 0, 1, "the scale must be positive");
+  ren_set_font_scale(scale);
+  return 0;
+}
+
 static int color_value_error(lua_State *L, int idx, int table_idx) {
   const char *type, *msg;
   // generate an appropriate error message
@@ -544,6 +556,8 @@ static int f_save_screenshot(lua_State *L) {
 static const luaL_Reg lib[] = {
   { "show_debug",         f_show_debug         },
   { "get_size",           f_get_size           },
+  { "get_font_scale",     f_get_font_scale     },
+  { "set_font_scale",     f_set_font_scale     },
   { "save_screenshot",    f_save_screenshot    },
   { "begin_frame",        f_begin_frame        },
   { "end_frame",          f_end_frame          },

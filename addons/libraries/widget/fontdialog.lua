@@ -165,7 +165,7 @@ function FontDialog:update_preview()
 
   if self.fontdata and self.fontdata.path then
     self.preview.font = renderer.font.load(
-      self.fontdata.path, options.size * SCALE, options
+      self.fontdata.path, options.size, options
     )
     local fontmeta = renderer.font.get_metadata and renderer.font.get_metadata(self.fontdata.path) or {}
     local preview = fontmeta.sampletext or self.fontdata.name
@@ -175,7 +175,7 @@ function FontDialog:update_preview()
   else
     self.preview.font = renderer.font.load(
       DATADIR .. "/fonts/FiraSans-Regular.ttf",
-      options.size * SCALE,
+      options.size,
       options
     )
   end

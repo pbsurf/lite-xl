@@ -3074,10 +3074,9 @@ if autocomplete.add_icon then
     { name = "TypeParameter", color = "literal",  icon = '' }  -- U+EA92
   }
 
-  -- We add the font here to let it automatically scale by the scale plugin
   style.syntax_fonts["lsp_symbols"] = renderer.font.load(
     debug.getinfo(1, "S").source:match("^@(.*)[/\\]") .. "/fonts/symbols.ttf",
-    15 * SCALE
+    15
   )
 
   for _, icon in ipairs(autocomplete_icons) do

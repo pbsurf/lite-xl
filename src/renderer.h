@@ -36,6 +36,9 @@ void ren_font_group_set_size(RenWindow *window_renderer, RenFont **font, float s
 #ifdef LITE_USE_SDL_RENDERER
 void update_font_scale(RenWindow *window_renderer, RenFont **fonts);
 #endif
+/* the scale fonts are rasterized at: their sizes are unscaled */
+float ren_get_font_scale(void);
+void ren_set_font_scale(float scale);
 void ren_font_group_set_tab_size(RenFont **font, int n);
 void ren_font_group_set_letter_spacing(RenFont **font, float em);
 float ren_font_group_get_letter_spacing(RenFont **font);

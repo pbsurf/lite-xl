@@ -413,19 +413,9 @@ local function wrap_line(line, max_chars)
   return line
 end
 
-local previous_scale = SCALE
-local desc_font = style.code_font:copy(
-  config.plugins.autocomplete.desc_font_size * SCALE
-)
+local desc_font = style.code_font:copy(config.plugins.autocomplete.desc_font_size)
 -- the description box's position, size and lines, beside the suggestions box
 local function layout_description_box(text, av, sx, sy, sw)
-  if previous_scale ~= SCALE then
-    desc_font = style.code_font:copy(
-      config.plugins.autocomplete.desc_font_size * SCALE
-    )
-    previous_scale = SCALE
-  end
-
   local font = desc_font
   local lh = font:get_height()
   local y = sy + style.padding.y
