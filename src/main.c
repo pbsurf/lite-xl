@@ -201,6 +201,19 @@ init_lua:
   lua_pushstring(L, LITE_ARCH_TUPLE);
   lua_setglobal(L, "ARCH");
 
+#ifdef _WIN32
+  /* The default SCALE (start.lua: unless set in the environment) is Windows' display
+  ** scale, read once at startup: the manifest makes us DPI aware, so Windows doesn't
+  ** scale the window up. Not elsewhere: the DPI-based detection upstream removed
+  ** (316fbbe7) gave wrong values on Linux. */
+  SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+  float content_scale = SDL_GetDisplayContentScale(display ? display : SDL_GetPrimaryDisplay());
+  if (content_scale > 0) {
+    lua_pushnumber(L, content_scale);
+    lua_setglobal(L, "SCALE");
+  }
+#endif
+
   char exename[2048];
   get_exe_filename(exename, sizeof(exename));
   if (*exename) {
