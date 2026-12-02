@@ -438,12 +438,15 @@ if(NOT WIN32 AND NOT LITE_LPM STREQUAL "OFF")
   endif()
 endif()
 
-# Run in place from the build directory: build/data next to the executable (and its PDB)
-add_custom_command(TARGET lite-xl POST_BUILD
+# Run in place from the build directory: build/data next to the executable (and its PDB).
+# At every build, not only when lite-xl relinks: data/core is copied, so Lua edits there
+# need a build (a quick one) to reach it.
+add_custom_target(run_tree ALL
   COMMAND "${CMAKE_COMMAND}" -DSRC=${CMAKE_CURRENT_SOURCE_DIR} -DBIN=${CMAKE_CURRENT_BINARY_DIR}
           -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/MakeRunTree.cmake"
   COMMENT "Assembling the run tree in ${CMAKE_CURRENT_BINARY_DIR}/data"
   VERBATIM)
+add_dependencies(run_tree lite-xl)
 
 #===============================================================================
 # Install
