@@ -4,6 +4,10 @@
 -- system's curl, tar and git) unless config.plugins.plugin_manager.lpm names an lpm
 -- executable. Commands: plugin-manager:show (the list), :install, :uninstall, :enable,
 -- :disable, :upgrade, :refresh, :add-repository, :remove-repository.
+--
+-- The sources (lpm's repositories) are lpm's own list, which add-repository and
+-- remove-repository change, unless config.plugins.plugin_manager.repositories gives them:
+-- then the list is made to match it at each refresh.
 local core = require "core"
 local common = require "core.common"
 local config = require "core.config"
@@ -14,6 +18,10 @@ config.plugins.plugin_manager = common.merge({
   lpm = nil,
   -- libraries in the list and the install command's choices (plugins and colors always)
   show_libraries = false,
+  -- the sources of add-ons, first first (an add-on in several comes from the first): lpm
+  -- repositories, as `lpm repo add` takes them: "https://github.com/owner/repo.git:branch"
+  -- (or :commit; without, the default branch), or a directory. nil: lpm's list as it is.
+  repositories = nil,
 }, config.plugins.plugin_manager)
 
 
@@ -224,6 +232,78 @@ function PluginManager.run(args, label)
 end
 
 ---------------------------------------------------------------------------------------------
+-- Sources
+
+---A repository's address as `lpm repo add` takes it (from `lpm repo list --json`).
+function PluginManager.repository_url(repo)
+  if repo.remote then return repo.remote .. ((repo.commit or repo.branch) and (":" .. (repo.commit or repo.branch)) or "") end
+  return repo.path
+end
+
+---A short name for a source (a repository's address, or a directory): its last part,
+---without .git and the branch.
+function PluginManager.source_name(url)
+  if not url then return "" end
+  local remote = url:match("^(%a[%w+.-]+://.+)$") and url:gsub(":[^:/]*$", "") or url
+  remote = remote:gsub("[/\\]+$", "")
+  return ((remote:match("([^/\\]+)$") or remote):gsub("%.git$", ""))
+end
+
+-- How addresses compare: a configured remote without a branch matches any branch of it;
+-- directories by their absolute path (case-insensitively on Windows).
+local function same_repository(wanted, url)
+  local function norm(u)
+    if not u:find("^%a[%w+.-]+://") then
+      local abs = system.absolute_path(u) or u
+      abs = abs:gsub("[/\\]+$", "")
+      return PLATFORM == "Windows" and abs:lower() or abs
+    end
+    return u
+  end
+  wanted, url = norm(wanted), norm(url)
+  if wanted == url then return true end
+  local remote_only = wanted:find("^%a[%w+.-]+://") and not wanted:find(":[^:/]*$", #wanted:match("^%a[%w+.-]+://") + 1)
+  return remote_only and url:sub(1, #wanted + 1) == wanted .. ":" or false
+end
+
+-- Makes lpm's repositories config.plugins.plugin_manager.repositories, in its order, if it's
+-- set and they differ. `current` is `lpm repo list`'s. Returns the list now.
+local function sync_repositories(current)
+  local wanted = config.plugins.plugin_manager.repositories
+  if type(wanted) ~= "table" then return current end
+  local urls = {}
+  for _, repo in ipairs(current) do table.insert(urls, PluginManager.repository_url(repo)) end
+  local matches = #urls == #wanted
+  for i = 1, math.min(#urls, #wanted) do
+    if not same_repository(wanted[i], urls[i]) then matches = false end
+  end
+  if matches then return current end
+  -- repo add puts each first: added last to first, they end up in order
+  local to_add = {}
+  for i = #wanted, 1, -1 do
+    local existing
+    for _, url in ipairs(urls) do if same_repository(wanted[i], url) then existing = url end end
+    table.insert(to_add, existing or wanted[i])
+  end
+  local added, err = PluginManager.run({ "repo", "add", table.unpack(to_add) }, "Setting the sources")
+  if not added then core.error("Plugin manager: can't set the sources: %s", err) return current end
+  local to_remove = {}
+  for _, url in ipairs(urls) do
+    local keep = false
+    for _, w in ipairs(wanted) do if same_repository(w, url) then keep = true end end
+    if not keep then table.insert(to_remove, url) end
+  end
+  if #to_remove > 0 then
+    local removed
+    removed, err = PluginManager.run({ "repo", "rm", table.unpack(to_remove) }, "Setting the sources")
+    if not removed then core.error("Plugin manager: can't remove sources: %s", err) end
+  end
+  core.log("Plugin manager: sources set from config.plugins.plugin_manager.repositories")
+  local repos = PluginManager.run({ "repo", "list" }, "Listing sources")
+  return repos and repos.repositories or current
+end
+
+---------------------------------------------------------------------------------------------
 -- State
 
 local function notify()
@@ -247,6 +327,10 @@ end
 function PluginManager.refresh()
   PluginManager.refreshing = true
   notify()
+  local repos = PluginManager.run({ "repo", "list" }, "Listing sources")
+  if repos and repos.repositories then
+    PluginManager.repositories = sync_repositories(repos.repositories)
+  end
   local result, err = PluginManager.run({ "list" }, "Listing add-ons")
   if not result then
     PluginManager.refreshing = false
@@ -267,8 +351,6 @@ function PluginManager.refresh()
   end
   PluginManager.addons = addons
   PluginManager.error = nil
-  local repos = PluginManager.run({ "repo", "list" }, "Listing repositories")
-  PluginManager.repositories = repos and repos.repositories or PluginManager.repositories
   PluginManager.refreshing = false
   notify()
   return true
@@ -505,7 +587,7 @@ command.add(nil, {
       pick("Remove repository", function(text)
         local items = {}
         for _, repo in ipairs(PluginManager.repositories or {}) do
-          local url = repo.remote and (repo.remote .. ":" .. (repo.commit or repo.branch or "")) or repo.path
+          local url = PluginManager.repository_url(repo)
           if url then table.insert(items, item({ text = url, id = url })) end
         end
         return common.fuzzy_match(items, text)

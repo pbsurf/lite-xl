@@ -96,10 +96,15 @@ upstream's `release/v2.1.x`. Additions to the editor:
   neither that nor the config (`config.plugins.<name> = false`) turns it off;
   `core.plugin_enabled(name)` says which did.
 * **Plugin manager** (`data/plugins/plugin_manager`): `plugin-manager:show` lists
-  the add-ons lpm knows and the plugins found (Enter or a right click on one:
-  Install, Uninstall, Reinstall, Turn On/Off; typing filters), and there are
-  commands for each (`plugin-manager:install`, `:uninstall`, `:enable`, `:disable`,
-  `:upgrade`, `:refresh`, `:add-repository`, `:remove-repository`). It runs
+  the add-ons lpm knows and the plugins found, with their source (Enter or a right
+  click on one: Install, Uninstall, Reinstall, Turn On/Off, and Show Only From its
+  source / its type / Installed), and there are commands for each
+  (`plugin-manager:install`, `:uninstall`, `:enable`, `:disable`, `:upgrade`,
+  `:refresh`, `:add-repository`, `:remove-repository`). Typing filters the list:
+  words match names and descriptions, and `type:color`, `type:!color`,
+  `status:installed|builtin|added|available|here`, `source:<name>` and `on:no` keep
+  the rows with that. The sources are lpm's repositories, or exactly those in
+  `config.plugins.plugin_manager.repositories` (first first) when it's set. It runs
   `lite-xl lpm` (or the lpm executable in `config.plugins.plugin_manager.lpm`) in
   the background, and offers a restart when a change needs one.
 * **Ctrl+P modes**, as in VS Code: `>` runs a command, `:` goes to a line, and

@@ -1,6 +1,10 @@
 -- The plugin manager's list (plugin-manager:show): the add-ons lpm knows and the plugins
 -- core found, one row each, with what can be done to them in a menu (Enter, or a right
--- click). Typing filters the list.
+-- click). Typing filters the list: words match names and descriptions, and
+--   type:plugin|color|library        status:installed|builtin|added|available|upgradable|here
+--   source:<name>                     on:yes|no
+-- keep rows with that (several values: any of them, as type:plugin,color; ! before the
+-- value: not, as type:!color). status:here is everything not merely available.
 local core = require "core"
 local common = require "core.common"
 local command = require "core.command"
@@ -46,22 +50,91 @@ local function plain(text)
   return text
 end
 
+-- The filter's tokens: { words = { ... }, keys = { type = { values..., negated = bool }, ... } }
+local FILTER_KEYS = { type = true, status = true, source = true, on = true }
+local function parse_filter(text)
+  local filter = { words = {}, keys = {} }
+  for token in text:lower():gmatch("%S+") do
+    local key, value = token:match("^(%a+):(.*)$")
+    if key and FILTER_KEYS[key] then
+      local negated = value:sub(1, 1) == "!"
+      if negated then value = value:sub(2) end
+      local values = { negated = negated }
+      for v in value:gmatch("[^,]+") do table.insert(values, v) end
+      if #values > 0 then filter.keys[key] = values end
+    else
+      table.insert(filter.words, token)
+    end
+  end
+  return filter
+end
+
+-- the statuses a row's status counts as, for status:
+local STATUS_CLASSES = {
+  installed = { installed = true, here = true },
+  orphan = { installed = true, here = true },
+  upgradable = { installed = true, upgradable = true, here = true },
+  core = { builtin = true, here = true },
+  bundled = { builtin = true, here = true },
+  ["local"] = { added = true, here = true },
+  available = { available = true },
+}
+
+local function on_value(row)
+  if row.type ~= "plugin" or row.status == "available" then return nil end
+  return core.plugin_enabled(row.id) and "yes" or "no"
+end
+
+-- source:<value> is a source's name exactly when one is called that, else part of one
+local function matches(row, filter, sources)
+  for _, word in ipairs(filter.words) do
+    if not row.id:lower():find(word, 1, true) and not row.description:lower():find(word, 1, true) then
+      return false
+    end
+  end
+  for key, values in pairs(filter.keys) do
+    local any = false
+    for _, v in ipairs(values) do
+      if key == "type" then any = any or row.type == v
+      elseif key == "status" then any = any or (STATUS_CLASSES[row.status] or {})[v] == true
+      elseif key == "source" then
+        if sources[v] then any = any or row.source:lower() == v
+        else any = any or row.source:lower():find(v, 1, true) ~= nil end
+      elseif key == "on" then any = any or on_value(row) == v
+      end
+    end
+    if any == values.negated then return false end
+  end
+  return true
+end
+
 -- The rows: lpm's add-ons, and plugins core found that lpm doesn't know (from an added
 -- add-on directory, or copied in by hand), sorted by name. A plugin core found that lpm
--- has only as available (ours, from an add-on directory) is here: "added".
+-- has only as available (ours, from an add-on directory) is here: "added". Libraries
+-- only with show_libraries, or when the filter asks for them (type:library).
 function PluginView:rebuild()
   local rows, seen = {}, {}
+  local filter = parse_filter(self.filter)
+  local want_libraries = false
+  for _, v in ipairs(filter.keys.type or {}) do
+    if v == "library" and not filter.keys.type.negated then want_libraries = true end
+  end
   local local_plugins = PluginManager.local_plugins()
   for id, addon in pairs(PluginManager.addons or {}) do
-    if PluginManager.shown_type(addon) and (addon.status ~= "incompatible") then
+    if (want_libraries or PluginManager.shown_type(addon)) and addon.status ~= "incompatible" then
       seen[id] = true
       local here = addon.status == "available" and addon.type == "plugin" and local_plugins[id]
+      local source
+      if here then source = "local"
+      elseif addon.status == "core" or addon.status == "bundled" then source = "built in"
+      else source = PluginManager.source_name(addon.repository) end
       table.insert(rows, {
         id = id,
         type = addon.type or "plugin",
         status = here and "local" or addon.status,
         version = addon.version and tostring(addon.version) or "",
         description = plain(addon.description or ""),
+        source = source,
         addon = addon,
       })
     end
@@ -74,15 +147,15 @@ function PluginView:rebuild()
         status = "local",
         version = "",
         description = entry.dir and common.home_encode(entry.dir) or "",
+        source = "local",
       })
     end
   end
-  local filter = self.filter:lower()
+  local sources = {}
+  for _, row in ipairs(rows) do sources[row.source:lower()] = true end
   local shown = {}
   for _, row in ipairs(rows) do
-    if filter == "" or row.id:lower():find(filter, 1, true) or row.description:lower():find(filter, 1, true) then
-      table.insert(shown, row)
-    end
+    if matches(row, filter, sources) then table.insert(shown, row) end
   end
   table.sort(shown, function(a, b) return a.id < b.id end)
   local selected_id = self.rows[self.selected] and self.rows[self.selected].id
@@ -119,7 +192,7 @@ function PluginView:get_line_height()
 end
 
 function PluginView:get_header_height()
-  return self:get_line_height() * 2 + style.padding.y
+  return self:get_line_height() * 3 + style.padding.y
 end
 
 function PluginView:get_scrollable_size()
@@ -166,6 +239,7 @@ function PluginView:draw()
     status = font:get_width("installed (no repository)  "),
     on = font:get_width("off (user module) *  "),
     version = font:get_width("00000.0.0  "),
+    source = font:get_width("lite-xl-plugins  "),
   }
   local y = oy + self:get_header_height()
   local first = math.max(1, math.floor((self.position.y - y) / lh) + 1)
@@ -189,6 +263,8 @@ function PluginView:draw()
     x = x + columns.on
     common.draw_text(font, style.dim, row.version, "left", x, ry, columns.version, lh)
     x = x + columns.version
+    common.draw_text(font, style.dim, common.truncate_text(font, row.source, columns.source - style.padding.x), "left", x, ry, columns.source, lh)
+    x = x + columns.source
     local rest = x0 + width - x
     if rest > 0 then
       common.draw_text(font, style.dim, common.truncate_text(font, row.description, rest), "left", x, ry, rest, lh)
@@ -206,9 +282,17 @@ function PluginView:draw()
   local filter = self.filter ~= "" and ("Filter: " .. self.filter .. "   ") or "Type to filter   "
   local x = common.draw_text(font, style.text, filter, "left", x0, hy + style.padding.y / 2, 0, lh)
   common.draw_text(font, PluginManager.error and style.error or style.dim, state, "left", x, hy + style.padding.y / 2, 0, lh)
-  local hint = "Enter or right click: actions   * takes a restart"
+  local sources = {}
+  for _, repo in ipairs(PluginManager.repositories or {}) do
+    table.insert(sources, PluginManager.source_name(PluginManager.repository_url(repo)))
+  end
+  local configured = type(require("core.config").plugins.plugin_manager.repositories) == "table"
+  local sources_text = "Sources" .. (configured and " (from the config)" or "") .. ": "
+    .. (#sources > 0 and table.concat(sources, ", ") or "-")
+  common.draw_text(font, style.dim, common.truncate_text(font, sources_text, width), "left", x0, hy + style.padding.y / 2 + lh, 0, lh)
+  local hint = "Enter or right click: actions   * takes a restart   filter: type:color  status:installed  source:name  on:no"
   if #PluginManager.pending > 0 then hint = "Restart to apply the changes   " .. hint end
-  common.draw_text(font, style.dim, hint, "left", x0, hy + style.padding.y / 2 + lh, 0, lh)
+  common.draw_text(font, style.dim, common.truncate_text(font, hint, width), "left", x0, hy + style.padding.y / 2 + lh * 2, 0, lh)
   renderer.draw_rect(self.position.x, hy + self:get_header_height() - 1, self.size.x, 1, style.divider)
 
   self:draw_scrollbar()
@@ -224,10 +308,25 @@ function PluginView:on_mouse_pressed(button, x, y, clicks)
   end
 end
 
-function PluginView:on_text_input(text)
-  self.filter = self.filter .. text
+function PluginView:set_filter(text)
+  self.filter = text
   self:rebuild()
   self:select(1)
+end
+
+---Adds a filter token (type:color...), replacing one of the same key.
+function PluginView:add_filter(token)
+  local key = token:match("^(%a+):")
+  local kept = {}
+  for t in self.filter:gmatch("%S+") do
+    if not key or not t:lower():find("^" .. key .. ":") then table.insert(kept, t) end
+  end
+  table.insert(kept, token)
+  self:set_filter(table.concat(kept, " "))
+end
+
+function PluginView:on_text_input(text)
+  self:set_filter(self.filter .. text)
 end
 
 ---The selected row's actions, as context menu items.
@@ -254,6 +353,19 @@ function PluginView:actions()
   if #items == 0 then
     table.insert(items, { text = row.status == "core" and "Built in: can only be turned off" or "Nothing to do", command = function() end, disabled = true })
   end
+  -- filters from the row
+  local ContextMenu = require "core.contextmenu"
+  table.insert(items, ContextMenu.DIVIDER)
+  local view = self
+  local function filter_item(text, token)
+    add(text, function() view:add_filter(token) end)
+  end
+  if row.source ~= "" then
+    filter_item("Show Only From " .. row.source, "source:" .. (row.source:find("%s") and row.source:gsub("%s.*", "") or row.source))
+  end
+  filter_item("Show Only " .. row.type:gsub("^%l", string.upper) .. (row.type == "library" and "" or "s"), "type:" .. row.type)
+  filter_item("Show Only Installed", "status:here")
+  if self.filter ~= "" then add("Clear Filter", function() view:set_filter("") end) end
   return items
 end
 
