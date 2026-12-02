@@ -19,15 +19,29 @@
   #define MAX_PATH PATH_MAX
 #endif
 
+// LPM_LITE_XL: built into lite-xl (`lite-xl lpm ...`, lpm_main below), without git,
+// networking or archives (LPM_NO_GIT, LPM_NO_NETWORK, LPM_NO_EXTRACT): lpm.lua gets those from
+// tools.lua, which runs git, curl and tar.
+
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
 #include <errno.h>
 #include <ctype.h>
-#include <dirent.h>
-#include <unistd.h>
 #include <fcntl.h>
 #include <sys/stat.h>
-#include <sys/file.h>
+#ifdef _WIN32
+  #include <io.h>
+  #ifndef S_ISREG
+    #define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)
+    #define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)
+  #endif
+#else
+  #include <dirent.h>
+  #include <unistd.h>
+  #include <sys/file.h>
+#endif
 
 #include <lua.h>
 #include <lualib.h>
@@ -63,10 +77,12 @@
   #endif
 #endif
 
-#include <zlib.h>
-#include <lzma.h>
-#include <microtar.h>
-#include <zip.h>
+#ifndef LPM_NO_EXTRACT
+  #include <zlib.h>
+  #include <lzma.h>
+  #include <microtar.h>
+  #include <zip.h>
+#endif
 
 
 #define HTTPS_RESPONSE_HEADER_BUFFER_LENGTH 8192
@@ -84,7 +100,7 @@ typedef struct {
 } lpm_thread_t;
 
 #if _WIN32
-static WINAPI unsigned int windows_thread_callback(void* data) {
+static unsigned int WINAPI windows_thread_callback(void* data) {
   lpm_thread_t* thread = data;
   thread->data = thread->func(thread->data);
   return 0;
@@ -97,7 +113,7 @@ static lpm_thread_t* create_thread(void* (*func)(void*), void* data) {
     #if _WIN32
       thread->func = func;
       thread->data = data;
-      thread->thread = (HANDLE) _beginthreadex(NULL, 0, &windows_thread_callback, thread, 0, NULL);
+      thread->thread = (HANDLE) _beginthreadex(NULL, 0, windows_thread_callback, thread, 0, NULL);
     #else
       pthread_create(&thread->thread, NULL, func, data);
     #endif
@@ -196,12 +212,13 @@ static FILE* lua_fopen(lua_State* L, const char* path, const char* mode) {
 /** Hashing stuff; would have taken from mbedtls, but cannot guarantee it'll be there. **/
 static char hex_digits[] = "0123456789abcdef";
 static void lua_pushhexstring(lua_State* L, const unsigned char* buffer, size_t length) {
-  char hex_buffer[length * 2 + 1];
+  luaL_Buffer b;
+  char* hex_buffer = luaL_buffinitsize(L, &b, length * 2); // (no variable-length arrays in MSVC)
   for (size_t i = 0; i < length; ++i) {
     hex_buffer[i*2+0] = hex_digits[buffer[i] >> 4];
     hex_buffer[i*2+1] = hex_digits[buffer[i] & 0xF];
   }
-  lua_pushlstring(L, hex_buffer, length * 2);
+  luaL_pushresultsize(&b, length * 2);
 }
 
 typedef struct {
@@ -341,7 +358,7 @@ static int lpm_hash(lua_State* L) {
   size_t len;
   const char* data = luaL_checklstring(L, 1, &len);
   const char* type = luaL_optstring(L, 2, "string");
-  static const int digest_length = 32;
+  enum { digest_length = 32 };
   unsigned char buffer[digest_length];
   SHA256_CTX hash_ctx;
   sha256_init(&hash_ctx);
@@ -862,6 +879,7 @@ static int lpm_trace(lua_State* L) {
   static int lpm_reset(lua_State* L) { return luaL_error(L, "this binary was compiled without git support"); }
 #endif
 
+#ifndef LPM_NO_EXTRACT
 static int mkdirp(lua_State* L, char* path, int len) {
   for (int i = 0; i < len; ++i) {
     if (path[i] == '/' && i > 0) {
@@ -1222,6 +1240,9 @@ static int lpm_extract(lua_State* L) {
   }
   return 0;
 }
+#else
+  static int lpm_extract(lua_State* L) { return luaL_error(L, "this binary was compiled without archive support"); }
+#endif
 
 #ifndef LPM_NO_NETWORK
   static int has_setup_ssl;
@@ -1897,7 +1918,7 @@ static int lpm_chdir(lua_State* L) {
 static int lpm_pwd(lua_State* L) {
   #ifdef _WIN32
     wchar_t buffer[MAX_PATH];
-    if (!_wgetcwd(buffer, sizeof(buffer)))
+    if (!_wgetcwd(buffer, MAX_PATH))
       return luaL_error(L, "error getcwd: %s", strerror(errno));
     lua_toutf8(L, buffer);
   #else
@@ -2107,7 +2128,14 @@ static const luaL_Reg system_lib[] = {
 #endif
 
 
+#ifdef LPM_LITE_XL
+// lpm in lite-xl (`lite-xl lpm ...`): runs lpm.lua from `lua_path`; `setup`, called with the
+// state before lpm.lua runs, provides what this build leaves out (tools.lua). No git,
+// networking or archives here, yet lpm.lua isn't to think so: NO_GIT and NO_NETWORK are false.
+int lpm_main(int argc, char* argv[], const char* lua_path, void (*setup)(lua_State* L)) {
+#else
 int main(int argc, char* argv[]) {
+#endif
   lua_State* L = luaL_newstate();
   luaL_openlibs(L);
   luaL_newlib(L, system_lib);
@@ -2122,13 +2150,13 @@ int main(int argc, char* argv[]) {
   lua_setglobal(L, "VERSION");
   lua_pushliteral(L, LPM_ARCH_PLATFORM);
   lua_setglobal(L, "PLATFORM");
-  #ifdef LPM_NO_NETWORK
+  #if defined(LPM_NO_NETWORK) && !defined(LPM_LITE_XL)
     lua_pushboolean(L, 1);
   #else
     lua_pushboolean(L, 0);
   #endif
   lua_setglobal(L, "NO_NETWORK");
-  #ifdef LPM_NO_GIT
+  #if defined(LPM_NO_GIT) && !defined(LPM_LITE_XL)
     lua_pushboolean(L, 1);
   #else
     lua_pushboolean(L, 0);
@@ -2224,7 +2252,13 @@ int main(int argc, char* argv[]) {
   lua_setglobal(L, "DEFAULT_REPO_URL");
   lua_pushliteral(L, LPM_DEFAULT_RELEASE);
   lua_setglobal(L, "DEFAULT_RELEASE_URL");
-  #ifndef LPM_STATIC
+  #ifdef LPM_LITE_XL
+  lua_pushboolean(L, 1);
+  lua_setglobal(L, "LITE_XL_LPM");
+  if (setup)
+    setup(L);
+  if (luaL_loadfile(L, lua_path) || lua_pcall(L, 0, 1, 0)) {
+  #elif !defined(LPM_STATIC)
   if (luaL_loadfile(L, LPM_LUA_PATH) || lua_pcall(L, 0, 1, 0)) {
   #else
   if (luaL_loadbuffer(L, lpm_luac, lpm_luac_len, "lpm.lua") || lua_pcall(L, 0, 1, 0)) {

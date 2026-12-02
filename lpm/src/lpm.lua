@@ -1183,7 +1183,7 @@ end
 
 function Repository.url(url)
   if type(url) == "table" then return (url.remote and (url.remote .. ":" .. (url.branch or url.commit)) or url.repo_path) end
-  if not url:find("^%a+:") then
+  if not url:find("^%a+:") or url:find("^%a:[/\\]") then -- a path (C:\... on Windows), not a URL
     local stat = system.stat(url:gsub("[/\\]$", "")) or error("can't find repository " .. url)
     return common.grep(repositories, function(r) return r.repo_path == stat.abs_path end)[1] or Repository.new({ repo_path = stat.abs_path })
   end
@@ -3174,7 +3174,7 @@ not commonly used publically.
         if not stat then error("can't find " .. ssl_certs) end
         system.certs(stat.type, ssl_certs)
       end
-    else
+    elseif not rawget(_G, "LITE_XL_LPM") then -- in lite-xl, curl uses the system's certificates
       common.mkdirp(CACHEDIR)
       local cert_path = CACHEDIR .. PATHSEP .. "certs.crt"
       -- The Let's Encrypt Root certificate we use to download the

@@ -117,7 +117,105 @@ void set_macos_bundle_resources(lua_State *L);
   #define LITE_ARCH_TUPLE ARCH_PROCESSOR "-" ARCH_PLATFORM
 #endif
 
+#ifdef LITE_BUILTIN_LPM
+#include <string.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+  #include <io.h>
+  #define LPM_PATHSEP "\\"
+#else
+  #define LPM_PATHSEP "/"
+#endif
+
+int lpm_main(int argc, char* argv[], const char* lua_path, void (*setup)(lua_State* L));
+int luaopen_process(lua_State *L);
+
+static int lpm_is_dir(const char *path) {
+#ifdef _WIN32
+  wchar_t wpath[2048];
+  if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 2048))
+    return 0;
+  DWORD attributes = GetFileAttributesW(wpath);
+  return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
+#else
+  struct stat s;
+  return stat(path, &s) == 0 && S_ISDIR(s.st_mode);
+#endif
+}
+
+static char lpm_datadir[2048], lpm_exefile[2048], lpm_userdir[2048];
+
+// Before lpm.lua runs: the process API, and tools.lua, which provides what lpm.c leaves out
+// here (git, networking and archives) with the system's git, curl and tar.
+static void lpm_setup(lua_State* L) {
+  luaL_requiref(L, "process", luaopen_process, 1);
+  lua_pop(L, 1);
+  char path[2100];
+  snprintf(path, sizeof(path), "%s" LPM_PATHSEP "lpm" LPM_PATHSEP "tools.lua", lpm_datadir);
+  if (luaL_loadfile(L, path)) {
+    fprintf(stderr, "lpm: %s\n", lua_tostring(L, -1));
+    exit(1);
+  }
+  lua_pushstring(L, lpm_datadir);
+  lua_pushstring(L, lpm_exefile);
+  if (lpm_userdir[0])
+    lua_pushstring(L, lpm_userdir);
+  else
+    lua_pushnil(L);
+  if (lua_pcall(L, 3, 0, 0)) {
+    fprintf(stderr, "lpm: %s\n", lua_tostring(L, -1));
+    exit(1);
+  }
+}
+
+// `lite-xl lpm ...`: lite-xl's plugin manager, for this lite-xl (its data directory and
+// executable, and EXEDIR/user as the user dir when there's one, as for lite-xl).
+static int run_lpm(int argc, char **argv) {
+#ifdef _WIN32
+  // a GUI program has no console: output to the one it was started from, unless redirected
+  if ((_fileno(stdout) < 0 || _fileno(stderr) < 0) && AttachConsole(ATTACH_PARENT_PROCESS)) {
+    if (_fileno(stdout) < 0 && freopen("CONOUT$", "w", stdout))
+      SetStdHandle(STD_OUTPUT_HANDLE, (HANDLE)_get_osfhandle(_fileno(stdout)));
+    if (_fileno(stderr) < 0 && freopen("CONOUT$", "w", stderr))
+      SetStdHandle(STD_ERROR_HANDLE, (HANDLE)_get_osfhandle(_fileno(stderr)));
+    if (_fileno(stdin) < 0 && freopen("CONIN$", "r", stdin))
+      SetStdHandle(STD_INPUT_HANDLE, (HANDLE)_get_osfhandle(_fileno(stdin)));
+  }
+#endif
+  get_exe_filename(lpm_exefile, sizeof(lpm_exefile));
+  if (!*lpm_exefile) {
+    fprintf(stderr, "lpm: can't find lite-xl's executable\n");
+    return 1;
+  }
+  // as start.lua finds the data directory: <prefix>/share/lite-xl for <prefix>/bin/lite-xl,
+  // else data beside the executable
+  char exedir[2048];
+  snprintf(exedir, sizeof(exedir), "%s", lpm_exefile);
+  char *sep = strrchr(exedir, LPM_PATHSEP[0]);
+  if (sep) *sep = 0;
+  size_t length = strlen(exedir);
+  if (length > 4 && strcmp(&exedir[length - 4], LPM_PATHSEP "bin") == 0)
+    snprintf(lpm_datadir, sizeof(lpm_datadir), "%.*s" LPM_PATHSEP "share" LPM_PATHSEP "lite-xl", (int)(length - 4), exedir);
+  else
+    snprintf(lpm_datadir, sizeof(lpm_datadir), "%s" LPM_PATHSEP "data", exedir);
+  snprintf(lpm_userdir, sizeof(lpm_userdir), "%s" LPM_PATHSEP "user", exedir);
+  if (!lpm_is_dir(lpm_userdir))
+    lpm_userdir[0] = 0;
+  char lua_path[2100];
+  snprintf(lua_path, sizeof(lua_path), "%s" LPM_PATHSEP "lpm" LPM_PATHSEP "lpm.lua", lpm_datadir);
+  fflush(stdout);
+  int status = lpm_main(argc, argv, lua_path, lpm_setup);
+  fflush(stdout);
+  fflush(stderr);
+  return status;
+}
+#endif
+
 int main(int argc, char **argv) {
+#ifdef LITE_BUILTIN_LPM
+  if (argc >= 2 && strcmp(argv[1], "lpm") == 0)
+    return run_lpm(argc - 1, argv + 1);
+#endif
 #ifndef _WIN32
   signal(SIGPIPE, SIG_IGN);
   // Only the character type, from the environment: Xlib converts the window

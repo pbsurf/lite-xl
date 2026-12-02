@@ -12,7 +12,8 @@
 #   cmake --install build --prefix <dir>
 #
 # Offline: point FETCHCONTENT_SOURCE_DIR_<LUA|PCRE2|FREETYPE|SDL3|HUNSPELL|CONPTY> at unpacked sources.
-# Not ported: macOS bundles. lpm is built on Linux and macOS only.
+# Not ported: macOS bundles. The lpm executable is built on Linux and macOS only; lpm is also
+# built into lite-xl (`lite-xl lpm ...`, LITE_BUILTIN_LPM) everywhere.
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -318,6 +319,26 @@ if(MSVC)
                       /DEBUG /OPT:REF /OPT:ICF)
 endif()
 
+# lpm in the executable (`lite-xl lpm ...`, src/main.c): lpm.c without its git, networking
+# and archive code, which lpm/src/tools.lua does with the system's git, curl and tar instead;
+# lpm.lua and tools.lua are in data/lpm.
+option(LITE_BUILTIN_LPM "Build lpm into lite-xl (lite-xl lpm ...)" ON)
+if(LITE_BUILTIN_LPM)
+  add_library(lite_lpm STATIC lpm/src/lpm.c)
+  target_link_libraries(lite_lpm PRIVATE lite_lua)
+  target_compile_definitions(lite_lpm PRIVATE
+    LPM_LITE_XL LPM_NO_GIT LPM_NO_NETWORK LPM_NO_EXTRACT
+    "LPM_VERSION=\"1.4.9\""
+    "LPM_DEFAULT_RELEASE=\"\""
+    "LPM_ARCH_TUPLE=\"${arch_tuple}\"")
+  if(MSVC)
+    target_compile_definitions(lite_lpm PRIVATE _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
+    target_compile_options(lite_lpm PRIVATE /utf-8)
+  endif()
+  target_link_libraries(lite-xl PRIVATE lite_lpm)
+  target_compile_definitions(lite-xl PRIVATE LITE_BUILTIN_LPM)
+endif()
+
 #===============================================================================
 # Start script, generated like meson's configure_file
 #===============================================================================
@@ -516,3 +537,6 @@ foreach(d fonts plugins colors)
   install(DIRECTORY data/${d} DESTINATION "${lite_datadir}")
 endforeach()
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/start.lua" DESTINATION "${lite_datadir}/core")
+if(LITE_BUILTIN_LPM)
+  install(FILES lpm/src/lpm.lua lpm/src/tools.lua DESTINATION "${lite_datadir}/lpm")
+endif()

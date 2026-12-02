@@ -157,7 +157,12 @@ upstream's `release/v2.1.x`. Additions to the editor:
 `manifest.json`, each entry saying what we changed). `scripts/lpm` runs our fork of
 lpm (`lpm/`, built with the editor), which fixes installs replacing an add-on with
 another repository's version, uninstalls removing dependents under `--assume-yes`,
-2.1's mod-version, and symlinked installs across filesystems. Ours:
+2.1's mod-version, symlinked installs across filesystems, and Windows paths as
+repositories. lpm is also built into the editor: `lite-xl lpm <command>` runs it for that
+lite-xl (its data directory and executable; `EXEDIR/user` as the user dir when there's one),
+with the system's curl, tar and git instead of lpm's libraries (`lpm/src/tools.lua`), on every
+platform. Without git, GitHub repositories are downloaded as archives of the branch, tag or
+commit wanted. Ours:
 
 * **menubar:** a menu bar of commands, toggled by tapping Alt. Menus are
   `config.plugins.menubar.menus`; commands from plugins not placed in a menu are
