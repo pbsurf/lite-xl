@@ -25,6 +25,11 @@
 #include "../arena_allocator.h"
 
 #define READ_BUF_SIZE 2048
+// The pipes' buffers, on Windows: large, so that a child's output goes into the pipe at
+// once rather than waiting for us to read it. Not only faster: WSL1 (wsl.exe, wslgit)
+// drops what its relay hasn't written yet when the Linux program exits, so with a small
+// pipe the end of a longer output was lost (`wsl.exe seq 1 20000 | find /c /v ""`).
+#define PIPE_BUF_SIZE (1024 * 1024)
 #define PROCESS_TERM_TRIES 3
 #define PROCESS_TERM_DELAY 50
 #define PROCESS_KILL_LIST_NAME "__process_kill_list__"
@@ -453,7 +458,7 @@ static int process_start(lua_State* L) {
             char pipeNameBuffer[MAX_PATH];
             sprintf(pipeNameBuffer, "\\\\.\\Pipe\\RemoteExeAnon.%08lx.%08lx", GetCurrentProcessId(), InterlockedIncrement(&PipeSerialNumber));
             self->child_pipes[i][0] = CreateNamedPipeA(pipeNameBuffer, PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED,
-              PIPE_TYPE_BYTE | PIPE_WAIT, 1, READ_BUF_SIZE, READ_BUF_SIZE, 0, NULL);
+              PIPE_TYPE_BYTE | PIPE_WAIT, 1, PIPE_BUF_SIZE, PIPE_BUF_SIZE, 0, NULL);
             if (self->child_pipes[i][0] == INVALID_HANDLE_VALUE) {
               push_error(L, "cannot create pipe", GetLastError());
               retval = -1;
