@@ -18,15 +18,17 @@ function process.start(command, options)
       -- https://github.com/python/cpython/blob/48f9d3e3faec5faaa4f7c9849fecd27eae4da213/Lib/subprocess.py#L531
       local arglist = {}
       for _, v in ipairs(command) do
+        local quote = #v == 0 or v:find("[\t\v\r\n ]")
         local backslash, arg = 0, {}
         for c in v:gmatch(".") do
           if     c == "\\" then backslash = backslash + 1
           elseif c == '"'  then arg[#arg+1] = string.rep("\\", backslash * 2 + 1)..'"'; backslash = 0
           else                  arg[#arg+1] = string.rep("\\", backslash) .. c;         backslash = 0 end
         end
-        arg[#arg+1] = string.rep("\\", backslash) -- add remaining backslashes
-        if #v == 0 or v:find("[\t\v\r\n ]") then arglist[#arglist+1] = '"'..table.concat(arg, "")..'"'
-        else                                     arglist[#arglist+1] = table.concat(arg, "") end
+        -- the remaining backslashes: doubled before the closing quote, else they'd escape it
+        arg[#arg+1] = string.rep("\\", quote and backslash * 2 or backslash)
+        if quote then arglist[#arglist+1] = '"'..table.concat(arg, "")..'"'
+        else          arglist[#arglist+1] = table.concat(arg, "") end
       end
       command = table.concat(arglist, " ")
     end
