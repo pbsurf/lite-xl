@@ -201,11 +201,13 @@ init_lua:
   lua_pushstring(L, LITE_ARCH_TUPLE);
   lua_setglobal(L, "ARCH");
 
-#ifdef _WIN32
-  /* The default SCALE (start.lua: unless set in the environment) is Windows' display
-  ** scale, read once at startup: the manifest makes us DPI aware, so Windows doesn't
-  ** scale the window up. Not elsewhere: the DPI-based detection upstream removed
-  ** (316fbbe7) gave wrong values on Linux. */
+#ifndef SDL_PLATFORM_APPLE
+  /* The default SCALE (start.lua: unless set in the environment) is the desktop's
+  ** scale setting for the window's display, read once at startup, before any font is
+  ** loaded: Windows' display scale (the manifest makes us DPI aware, so Windows doesn't
+  ** scale the window up), on Linux X11's Xft.dpi / 96 or Wayland's output scale. Not the
+  ** physical DPI, as the detection upstream removed (316fbbe7) used, which was often
+  ** far off. Not on macOS, where the window is in points and HiDPI is the pixel density. */
   SDL_DisplayID display = SDL_GetDisplayForWindow(window);
   float content_scale = SDL_GetDisplayContentScale(display ? display : SDL_GetPrimaryDisplay());
   if (content_scale > 0) {
