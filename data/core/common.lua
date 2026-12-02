@@ -425,10 +425,14 @@ local italic_fonts = setmetatable({}, { __mode = "k" })
 ---@param font renderer.font
 ---@return renderer.font
 function common.italic_font(font)
-  if not italic_fonts[font] then
-    italic_fonts[font] = font:copy(font:get_size(), { italic = true })
+  local italic = italic_fonts[font]
+  if not italic then
+    italic = font:copy(font:get_size(), { italic = true })
+    italic_fonts[font] = italic
+  elseif italic:get_size() ~= font:get_size() then -- resized since (zoom)
+    italic:set_size(font:get_size())
   end
-  return italic_fonts[font]
+  return italic
 end
 
 
