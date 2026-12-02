@@ -213,7 +213,10 @@ another repository's version, uninstalls removing dependents under `--assume-yes
   opens links: hyperlinks programs mark (OSC 8), and with openurl the URLs,
   files' paths (`path:line:col`) and directories' in the output. Right click for Copy, Paste, Find
   and Clear; the tab's menu has Rename and Duplicate. Its C
-  module is built by our CMake build, into the build's `addons/`.
+  module is built by our CMake build, into the build's `addons/`. On Windows
+  the build puts Windows Terminal's ConPTY (`conpty.dll`, `OpenConsole.exe`)
+  beside it, which it uses instead of Windows' own (`-DLITE_CONPTY=OFF`: not):
+  Windows 10's drops the mouse, so programs such as vim never see the wheel or clicks.
 * **spellcheck:** spell checking with hunspell (`/usr/share/hunspell/en_US` by
   default), off until `spell-check:toggle` turns it on for a document. Identifiers
   are checked by their camelCase / snake_case parts; the syntax's keywords, ALL

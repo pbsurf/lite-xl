@@ -11,7 +11,7 @@
 #   cmake --build build
 #   cmake --install build --prefix <dir>
 #
-# Offline: point FETCHCONTENT_SOURCE_DIR_<LUA|PCRE2|FREETYPE|SDL3|HUNSPELL> at unpacked sources.
+# Offline: point FETCHCONTENT_SOURCE_DIR_<LUA|PCRE2|FREETYPE|SDL3|HUNSPELL|CONPTY> at unpacked sources.
 # Not ported: macOS bundles. lpm is built on Linux and macOS only.
 
 cmake_minimum_required(VERSION 3.20)
@@ -361,6 +361,44 @@ if(MSVC)
   target_compile_options(libterminal PRIVATE /utf-8)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_libraries(libterminal PRIVATE util)
+endif()
+
+# Windows Terminal's ConPTY (conpty.dll and the OpenConsole.exe it starts, MIT), beside
+# libterminal, which uses it instead of Windows' own: Windows 10's drops mouse modes and mouse
+# input.  Without it (LITE_CONPTY=OFF), libterminal uses Windows' own.
+if(WIN32)
+  option(LITE_CONPTY "Bundle Windows Terminal's ConPTY with the terminal plugin" ON)
+endif()
+if(WIN32 AND LITE_CONPTY)
+  if(arch_tuple MATCHES "^x86_64-")
+    set(_conpty_arch x64)
+  elseif(arch_tuple MATCHES "^aarch64-")
+    set(_conpty_arch arm64)
+  elseif(arch_tuple MATCHES "^x86-")
+    set(_conpty_arch x86)
+  else()
+    message(FATAL_ERROR "LITE_CONPTY: no ConPTY for ${arch_tuple}")
+  endif()
+  # a .nupkg is a zip; named so, FetchContent extracts it
+  FetchContent_Declare(conpty
+    URL https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/1.25.261109001/microsoft.windows.console.conpty.1.25.261109001.nupkg
+    URL_HASH SHA256=3d77f535df848e44225c2a8912ac844fecb23f3057732b639f3034b587496f09
+    DOWNLOAD_NAME conpty.zip)
+  FetchContent_MakeAvailable(conpty)
+  # outputs of their own (not a post-build step), so that the build puts them back when they're
+  # missing: scripts\build.bat moves a DLL in use aside
+  set(_conpty_dir "${CMAKE_CURRENT_BINARY_DIR}/addons/plugins/terminal")
+  set(_conpty_files)
+  foreach(f "runtimes/win-${_conpty_arch}/native/conpty.dll"
+            "build/native/runtimes/${_conpty_arch}/OpenConsole.exe")
+    get_filename_component(_name "${f}" NAME)
+    add_custom_command(OUTPUT "${_conpty_dir}/${_name}"
+      COMMAND "${CMAKE_COMMAND}" -E copy "${conpty_SOURCE_DIR}/${f}" "${_conpty_dir}/${_name}"
+      DEPENDS "${conpty_SOURCE_DIR}/${f}"
+      VERBATIM)
+    list(APPEND _conpty_files "${_conpty_dir}/${_name}")
+  endforeach()
+  add_custom_target(conpty ALL DEPENDS ${_conpty_files})
 endif()
 
 # spellcheck's hunspell module, with hunspell (C++) fetched and built statically into it.

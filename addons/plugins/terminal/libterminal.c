@@ -38,6 +38,54 @@
 #include <sys/stat.h>
 #include "wcwidth.h"
 
+#if _WIN32
+  // ConPTY: Windows Terminal's (conpty.dll from Microsoft.Windows.Console.ConPTY, which starts
+  // the OpenConsole.exe beside it) when both are beside this module, else Windows' own.
+  // Windows 10's own drops mouse modes and mouse input (vim's wheel and clicks in WSL).
+  typedef HRESULT (WINAPI *create_pseudo_console_t)(COORD, HANDLE, HANDLE, DWORD, HPCON*);
+  typedef HRESULT (WINAPI *resize_pseudo_console_t)(HPCON, COORD);
+  typedef void (WINAPI *close_pseudo_console_t)(HPCON);
+  static create_pseudo_console_t create_pseudo_console = CreatePseudoConsole;
+  static resize_pseudo_console_t resize_pseudo_console = ResizePseudoConsole;
+  static close_pseudo_console_t close_pseudo_console = ClosePseudoConsole;
+  static char conpty_path[MAX_PATH * 3]; // UTF-8; empty: Windows' own
+
+  // Replaces the file name of `path` (a full path) with `name`; 0 if it wouldn't fit.
+  static int replace_file_name(wchar_t* path, size_t size, const wchar_t* name) {
+    wchar_t* slash = wcsrchr(path, L'\\');
+    if (!slash || (size_t)(slash + 1 - path) + wcslen(name) + 1 > size)
+      return 0;
+    wcscpy(slash + 1, name);
+    return 1;
+  }
+
+  static void load_conpty(void) {
+    HMODULE self, conpty;
+    wchar_t path[MAX_PATH];
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)(void*)&load_conpty, &self))
+      return;
+    DWORD length = GetModuleFileNameW(self, path, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH)
+      return;
+    if (!replace_file_name(path, MAX_PATH, L"OpenConsole.exe") || GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
+      return;
+    if (!replace_file_name(path, MAX_PATH, L"conpty.dll") || !(conpty = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH)))
+      return;
+    create_pseudo_console_t create = (create_pseudo_console_t)(void*)GetProcAddress(conpty, "ConptyCreatePseudoConsole");
+    resize_pseudo_console_t resize = (resize_pseudo_console_t)(void*)GetProcAddress(conpty, "ConptyResizePseudoConsole");
+    close_pseudo_console_t close = (close_pseudo_console_t)(void*)GetProcAddress(conpty, "ConptyClosePseudoConsole");
+    if (!create || !resize || !close) {
+      FreeLibrary(conpty);
+      return;
+    }
+    create_pseudo_console = create;
+    resize_pseudo_console = resize;
+    close_pseudo_console = close;
+    if (!WideCharToMultiByte(CP_UTF8, 0, path, -1, conpty_path, sizeof(conpty_path), NULL, NULL))
+      conpty_path[0] = 0;
+  }
+#endif
+
 #ifdef LIBTERMINAL_STANDALONE
   #include <lua.h>
   #include <lauxlib.h>
@@ -1309,7 +1357,7 @@ static int terminal_output_chunk(terminal_t* terminal, const char* str, int len)
   static DWORD windows_exit_thread_callback(void* data) {
     terminal_t* terminal = (terminal_t*)data;
     WaitForSingleObject(terminal->process_information.hProcess, INFINITE);
-    ClosePseudoConsole(terminal->hpcon);
+    close_pseudo_console(terminal->hpcon);
     return 0;
   }
 #endif
@@ -1431,7 +1479,7 @@ static int terminal_close_pty(terminal_t* terminal) {
       terminal->hpcon = NULL;
     }
     if (terminal->hpcon) {
-      ClosePseudoConsole(terminal->hpcon);
+      close_pseudo_console(terminal->hpcon);
       terminal->hpcon = NULL;
     }
     if (terminal->nonblocking_thread) {
@@ -1514,7 +1562,7 @@ static void terminal_resize(terminal_t* terminal, int columns, int lines) {
   if (terminal->mode == MODE_PTY) {
     #ifdef _WIN32
       COORD size = { columns, lines };
-      ResizePseudoConsole(terminal->hpcon, size);
+      resize_pseudo_console(terminal->hpcon, size);
     #else
       struct winsize size = { .ws_row = lines, .ws_col = columns, .ws_xpixel = 0, .ws_ypixel = 0 };
       ioctl(terminal->master, TIOCSWINSZ, &size);
@@ -1679,7 +1727,7 @@ static int terminal_spawn(terminal_t* terminal, int columns, int lines, const ch
       goto error;
     // inheriting the cursor, it asks where it is (DSR 6, answered in parsing the output)
     // and starts there, the rest of the screen kept
-    result = CreatePseudoConsole(size, in_pipe_pseudo_console_side, out_pipe_pseudo_console_side, continues ? PSEUDOCONSOLE_INHERIT_CURSOR : 0, &terminal->hpcon);
+    result = create_pseudo_console(size, in_pipe_pseudo_console_side, out_pipe_pseudo_console_side, continues ? PSEUDOCONSOLE_INHERIT_CURSOR : 0, &terminal->hpcon);
     if (FAILED(result) && set_error_step("create pseudoconsole"))
       goto error;
     terminal->nonblocking_buffer_mutex = CreateMutex(NULL, FALSE, NULL);
@@ -2460,6 +2508,14 @@ int luaopen_libterminal(lua_State* L) {
   luaL_setfuncs(L, terminal_api, 0);
   lua_pushliteral(L, LIBTERMINAL_VERSION);
   lua_setfield(L, -2, "version");
+  #if _WIN32
+    // libterminal.conpty: the path of the conpty.dll in use, nil when it's Windows' own
+    load_conpty();
+    if (conpty_path[0]) {
+      lua_pushstring(L, conpty_path);
+      lua_setfield(L, -2, "conpty");
+    }
+  #endif
   lua_pushvalue(L, -1);
   lua_setfield(L, -2, "__index");
   return 1;
