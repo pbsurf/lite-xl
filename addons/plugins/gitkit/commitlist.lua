@@ -125,13 +125,18 @@ local function start_watching()
       end
     end
   end)
-  -- a changed working tree file may be a new uncommitted change
+  -- a changed working tree file may be a new uncommitted change. Not a change
+  -- in a .git directory (the watch above has those that matter): checking the
+  -- signature changes them itself (git diff takes the submodules' index.lock),
+  -- which would check again, and again.
   local on_project_directory_change = core.on_project_directory_change
   function core.on_project_directory_change(topdir, path)
     for list in pairs(lists) do
-      if common.path_belongs_to(topdir.name, list.root) or topdir.name == list.root
-         or common.path_belongs_to(list.root, topdir.name) then
-        mark_stale(list)
+      if list.root and (path == list.root or common.path_belongs_to(path, list.root)) then
+        local rel = PATHSEP .. path:sub(#list.root + 2) .. PATHSEP
+        if not rel:lower():find(PATHSEP .. ".git" .. PATHSEP, 1, true) then
+          mark_stale(list)
+        end
       end
     end
     return on_project_directory_change(topdir, path)
