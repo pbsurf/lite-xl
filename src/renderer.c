@@ -707,7 +707,61 @@ void ren_font_dump(RenFont *font) {
 }
 #endif
 
+// Text lighter than its background is blended in linear light (FreeType's coverage, and its
+// LCD filter, assume that), other text in sRGB as before: linear blending is right for
+// light-on-dark text (sRGB blending gives it color fringes) but makes dark-on-light text look
+// too light. The autohinter's stem darkening, meant to make up for that, isn't used: it
+// thickens all text, so light-on-dark text came out too heavy. srgb_to_linear: 8-bit sRGB ->
+// 16-bit linear; linear_to_srgb: 12-bit linear (16-bit >> 4) -> 8-bit sRGB.
+static uint16_t srgb_to_linear[256];
+static uint8_t linear_to_srgb[4096];
+
+static void init_linear_tables(void) {
+  for (int i = 0; i < 256; i++) {
+    double c = i / 255.0;
+    c = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+    srgb_to_linear[i] = (uint16_t)(c * 65535.0 + 0.5);
+  }
+  for (int i = 0; i < 4096; i++) {
+    double l = (i + 0.5) / 4096.0;
+    l = l <= 0.0031308 ? l * 12.92 : 1.055 * pow(l, 1 / 2.4) - 0.055;
+    linear_to_srgb[i] = (uint8_t)(l * 255.0 + 0.5);
+  }
+}
+
+// One channel: c, d are 16-bit linear, k = coverage * alpha (0..65025).
+static inline unsigned blend_linear(unsigned c, unsigned d, unsigned k) {
+  return linear_to_srgb[(unsigned)(((uint64_t)c * k + (uint64_t)d * (65025 - k)) / 65025) >> 4];
+}
+
+// One channel: c, d are sRGB, c_lin is c in linear, k = coverage * alpha (0..65025).
+static inline unsigned blend_text(unsigned c, unsigned c_lin, unsigned d, unsigned k, bool linear) {
+  if (k == 0) return d;
+  if (k == 65025) return c;
+  return linear ? blend_linear(c_lin, srgb_to_linear[d], k) : (c * k + d * (65025 - k) + 32767) / 65025;
+}
+
+// Lightness (Rec. 709 weights on the sRGB values), 0..255.
+static inline unsigned lightness(unsigned r, unsigned g, unsigned b) {
+  return (54 * r + 183 * g + 19 * b) >> 8;
+}
+
+// Whether text is lighter than its background, taken as the pixel at the top left of the
+// text's box (within the clip rect, which is drawn this frame): the background is drawn
+// before the text, and a line's top row is rarely touched by glyphs.
+static bool text_on_darker_background(SDL_Surface *surface, const SDL_Rect *clip, int x, int y, RenColor color) {
+  if (clip->w <= 0 || clip->h <= 0) return false;
+  x = x < clip->x ? clip->x : (x >= clip->x + clip->w ? clip->x + clip->w - 1 : x);
+  y = y < clip->y ? clip->y : (y >= clip->y + clip->h ? clip->y + clip->h - 1 : y);
+  const SDL_PixelFormatDetails *format = SDL_GetPixelFormatDetails(surface->format);
+  uint32_t pixel = *(uint32_t*)((uint8_t*)surface->pixels + surface->pitch * y + x * format->bytes_per_pixel);
+  uint8_t r, g, b;
+  SDL_GetRGB(pixel, format, NULL, &r, &g, &b);
+  return lightness(color.r, color.g, color.b) > lightness(r, g, b);
+}
+
 double ren_draw_text(RenSurface *rs, RenFont **fonts, const char *text, size_t len, float x, int y, RenColor color) {
+  const unsigned lin_r = srgb_to_linear[color.r], lin_g = srgb_to_linear[color.g], lin_b = srgb_to_linear[color.b];
   SDL_Surface *surface = rs->surface;
   SDL_Rect clip;
   SDL_GetSurfaceClipRect(surface, &clip);
@@ -718,6 +772,7 @@ double ren_draw_text(RenSurface *rs, RenFont **fonts, const char *text, size_t l
   const char* end = text + len;
   uint8_t* destination_pixels = surface->pixels;
   int clip_end_x = clip.x + clip.w, clip_end_y = clip.y + clip.h;
+  const bool linear = text_on_darker_background(surface, &clip, (int)floor(pen_x), y, color);
 
   RenFont* last = NULL;
   double last_pen_x = x;
@@ -778,9 +833,13 @@ double ren_draw_text(RenSurface *rs, RenFont **fonts, const char *text, size_t l
           src.b = *(source_pixel++);
           src.a = 0xFF;
 
-          r = (color.r * src.r * color.a + dst.r * (65025 - src.r * color.a) + 32767) / 65025;
-          g = (color.g * src.g * color.a + dst.g * (65025 - src.g * color.a) + 32767) / 65025;
-          b = (color.b * src.b * color.a + dst.b * (65025 - src.b * color.a) + 32767) / 65025;
+          if (src.r == 0 && src.g == 0 && src.b == 0) {
+            destination_pixel++;
+            continue;
+          }
+          r = blend_text(color.r, lin_r, dst.r, src.r * color.a, linear);
+          g = blend_text(color.g, lin_g, dst.g, src.g * color.a, linear);
+          b = blend_text(color.b, lin_b, dst.b, src.b * color.a, linear);
           // the standard way of doing this would be SDL_GetRGBA, but that introduces a performance regression. needs to be investigated
           *destination_pixel++ = (unsigned int) dst.a << surface_format->Ashift | r << surface_format->Rshift | g << surface_format->Gshift | b << surface_format->Bshift;
         }
@@ -1128,6 +1187,7 @@ int ren_init(SDL_Window *win) {
 
   if ((err = FT_Init_FreeType(&library)) != 0)
     return SDL_SetError("%s", get_ft_error(err));
+  init_linear_tables();
 
   window_renderer.window = win;
   renwin_init_surface(&window_renderer);
