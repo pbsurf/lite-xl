@@ -26,7 +26,7 @@ style.font = renderer.font.load(DATADIR .. "/fonts/FiraSans-Regular.ttf", 15 * S
 style.big_font = style.font:copy(46 * SCALE)
 style.icon_font = renderer.font.load(DATADIR .. "/fonts/icons.ttf", 16 * SCALE, {antialiasing="grayscale", hinting="full"})
 style.icon_big_font = style.icon_font:copy(23 * SCALE)
-style.code_font = renderer.font.load(DATADIR .. "/fonts/JetBrainsMono-Regular.ttf", 15 * SCALE)
+style.code_font = renderer.font.load(DATADIR .. "/fonts/JetBrainsMono-Regular.ttf", 12 * SCALE)
 
 -- Token types that color schemes may leave undefined, and the type whose
 -- color (and font) to use instead.
