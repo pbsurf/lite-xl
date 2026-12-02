@@ -90,6 +90,11 @@ upstream's `release/v2.1.x`. Additions to the editor:
   (no matter that plugins load later), and `config.plugin_keys` chooses which
   of a plugin's bindings to keep (`{ build = { "f6" }, debug = false }`);
   `keymap.origin` records which plugin added each.
+* **Plugins on and off** apart from the config: `core.set_plugin_enabled(name,
+  true|false|nil)` (for a plugin manager) is kept in the user dir's storage, a
+  machine's state like the plugins lpm installs there. A plugin loads only if
+  neither that nor the config (`config.plugins.<name> = false`) turns it off;
+  `core.plugin_enabled(name)` says which did.
 * **Ctrl+P modes**, as in VS Code: `>` runs a command, `:` goes to a line, and
   with lsp `@` finds a symbol in the file (listed in document order, nested,
   with signatures, from the one at the cursor; `@@` A–Z) and `#` one in the

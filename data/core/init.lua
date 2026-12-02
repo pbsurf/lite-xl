@@ -1418,7 +1418,67 @@ local function get_plugin_details(filename)
 end
 
 
+---Plugins turned on or off with the plugin manager (or anything else that calls
+---core.set_plugin_enabled), by name: true or false; a plugin not listed is on unless the
+---config turns it off. Kept in the user dir's storage (core.storage "core", "plugins"):
+---a machine's state, as the plugins lpm installs there are; the user module is the place
+---for choices meant to go with the config.
+---@type table<string, boolean>
+core.plugin_state = {}
+
+---Plugins that the config (user or project module) turned off with
+---`config.plugins.<name> = false` when the plugins loaded, by name: true. They stay off
+---whatever core.plugin_state says.
+---@type table<string, boolean>
+core.plugins_disabled_by_config = {}
+
+---Turns plugin `name` on (true) or off (false) from the next start, or back to the default
+---(nil: on, unless the config turns it off). Saved at once. A plugin loads only if neither
+---this nor the config (`config.plugins.<name> = false`) turns it off: off here wins over the
+---config's options for it, and the config's false wins over on here. Loading or unloading
+---needs a restart; and a plugin another one requires loads with it, off or not.
+---@param name string
+---@param enabled boolean?
+function core.set_plugin_enabled(name, enabled)
+  core.plugin_state[name] = enabled
+  require("core.storage").save("core", "plugins", core.plugin_state)
+end
+
+---Whether plugin `name` is to load (as core.load_plugins decides), and if not, what
+---turned it off: "manager" (core.plugin_state) or "config".
+---@param name string
+---@return boolean enabled
+---@return "manager"|"config"|nil disabled_by
+function core.plugin_enabled(name)
+  if core.plugins_disabled_by_config[name] then return false, "config" end
+  if core.plugin_state[name] == false then return false, "manager" end
+  return true
+end
+
+-- Reads core.plugin_state and applies it to config.plugins, once the user and project
+-- modules have run: what they turned off is noted, then what the state turns off is off.
+local function apply_plugin_state()
+  local state = require("core.storage").load("core", "plugins")
+  core.plugin_state = type(state) == "table" and state or {}
+  core.plugins_disabled_by_config = {}
+  for name in pairs(config.plugins) do
+    if config.plugins[name] == false then core.plugins_disabled_by_config[name] = true end
+  end
+  for name, enabled in pairs(core.plugin_state) do
+    if enabled == false and config.plugins[name] ~= false then
+      if package.loaded["plugins." .. name] then
+        -- already loaded (required by the user module): too late to keep it out
+        core.log_quiet("Plugin %q is off in the plugin manager, but was already loaded", name)
+      else
+        config.plugins[name] = false
+      end
+    end
+  end
+end
+
+
 function core.load_plugins()
+  apply_plugin_state()
   local no_errors = true
   local refused_list = {
     userdir = {dir = USERDIR, plugins = {}},
