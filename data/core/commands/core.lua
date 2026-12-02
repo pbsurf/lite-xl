@@ -280,7 +280,7 @@ command.add(nil, {
         core.error("Directory %q is currently opened", dirs[1])
         return
       end
-      system.exec(string.format("%q %q", EXEFILE, dirs[1]))
+      core.open_new_window(dirs[1])
     end)
   end,
 
@@ -364,7 +364,7 @@ command.add(nil, {
           core.error("Directory %q is currently opened", abs_path)
           return
         end
-        system.exec(string.format("%q %q", EXEFILE, abs_path))
+        core.open_new_window(abs_path)
       end,
       suggest = suggest_directory
     })

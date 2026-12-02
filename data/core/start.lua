@@ -14,7 +14,33 @@ else
   local prefix = EXEDIR:match("^(.+)[/\\]bin$")
   DATADIR = prefix and (prefix .. PATHSEP .. 'share' .. PATHSEP .. 'lite-xl') or (EXEDIR .. PATHSEP .. 'data')
 end
-USERDIR = (system.get_file_info(EXEDIR .. PATHSEP .. 'user') and (EXEDIR .. PATHSEP .. 'user'))
+-- --userdir DIR (or --userdir=DIR) sets the user dir, before all else; taken out of ARGS.
+-- USERDIR_ARG is then that dir, for the new windows lite-xl opens (core.open_new_window).
+local i = 2
+while ARGS[i] do
+  local dir = ARGS[i]:match("^%-%-userdir=(.+)$")
+  if dir then
+    table.remove(ARGS, i)
+  elseif ARGS[i] == "--userdir" and ARGS[i + 1] then
+    dir = table.remove(ARGS, i + 1)
+    table.remove(ARGS, i)
+  else
+    i = i + 1
+  end
+  if dir then
+    -- relative to the working directory at startup (absolute_path needs it to exist; the
+    -- user dir is created later, and lite-xl changes directory to the project by then)
+    local abs = system.absolute_path(dir)
+    if not abs then
+      local is_abs = dir:match("^[/\\]") or dir:match("^%a:[/\\]")
+      abs = is_abs and dir or (system.absolute_path(".") .. PATHSEP .. dir)
+    end
+    USERDIR_ARG = (abs:gsub("[/\\]+$", ""))
+  end
+end
+
+USERDIR = USERDIR_ARG
+       or (system.get_file_info(EXEDIR .. PATHSEP .. 'user') and (EXEDIR .. PATHSEP .. 'user'))
        or os.getenv("LITE_USERDIR")
        or ((os.getenv("XDG_CONFIG_HOME") and os.getenv("XDG_CONFIG_HOME") .. PATHSEP .. "lite-xl"))
        or (HOME and (HOME .. PATHSEP .. '.config' .. PATHSEP .. 'lite-xl'))

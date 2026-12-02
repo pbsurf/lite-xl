@@ -905,6 +905,15 @@ end
 -- Please note that .. or . in the filename are not taken into account.
 -- This function should get only filenames normalized using
 -- common.normalize_path function.
+---Opens `path` (a project directory or a file) in a new lite-xl window, with
+---this one's --userdir if it was given one.
+---@param path string
+function core.open_new_window(path)
+  local userdir = USERDIR_ARG and string.format(" --userdir %q", USERDIR_ARG) or ""
+  system.exec(string.format("%q%s %q", EXEFILE, userdir, path))
+end
+
+
 function core.project_absolute_path(filename)
   if common.is_absolute_path(filename) then
     return common.normalize_path(filename)
