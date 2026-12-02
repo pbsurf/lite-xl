@@ -221,6 +221,8 @@ typedef struct {
   char name[LIBTERMINAL_NAME_MAX];                   // Window name, set with OS command.
   char buffered_sequence[LIBTERMINAL_CHUNK_SIZE];
   int sequence_overflow;                             // The OS command buffered was too long.
+  char utf8_pending[4];                              // A character cut off at the end of a read,
+  int utf8_pending_length;                           // completed by the next one.
   uint32_t link;                                     // The hyperlink of text written now (0: none).
   uint32_t last_link;                                // The id of the newest hyperlink (0: none yet).
   char* links[LIBTERMINAL_LINKS];                    // Hyperlinks' URIs, by id % LIBTERMINAL_LINKS.
@@ -247,21 +249,48 @@ typedef struct {
 } terminal_t;
 
 
-static int utf8_to_codepoint(const char *p, unsigned *dst) {
-  const unsigned char *up = (unsigned char*)p;
-  unsigned res, n;
-  switch (*p & 0xf0) {
-    case 0xf0 :  res = *up & 0x07;  n = 3;  break;
-    case 0xe0 :  res = *up & 0x0f;  n = 2;  break;
-    case 0xd0 :
-    case 0xc0 :  res = *up & 0x1f;  n = 1;  break;
-    default   :  res = *up;         n = 0;  break;
+// The length of the UTF-8 character a byte starts; 0 for a continuation byte or
+// one that can't start a character.
+static int utf8_sequence_length(unsigned char c) {
+  if (c < 0x80) return 1;
+  if (c < 0xC0) return 0;
+  if (c < 0xE0) return 2;
+  if (c < 0xF0) return 3;
+  if (c < 0xF8) return 4;
+  return 0;
+}
+
+// Decodes the character at p, reading no more than len bytes. A malformed one is
+// U+FFFD, taking its first byte and the continuation bytes that follow it.
+static int utf8_to_codepoint(const char *p, int len, unsigned *dst) {
+  const unsigned char *up = (const unsigned char*)p;
+  int n = utf8_sequence_length(up[0]);
+  if (n == 1) {
+    *dst = up[0];
+    return 1;
   }
-  while (n--) {
-    res = (res << 6) | (*(++up) & 0x3f);
+  unsigned res = n == 2 ? up[0] & 0x1F : n == 3 ? up[0] & 0x0F : up[0] & 0x07;
+  int i = 1;
+  for (; i < n && i < len && (up[i] & 0xC0) == 0x80; ++i)
+    res = (res << 6) | (up[i] & 0x3F);
+  if (n == 0 || i < n) {
+    while (i < len && i < 4 && (up[i] & 0xC0) == 0x80)
+      ++i;
+    res = 0xFFFD;
   }
   *dst = res;
-  return ((const char*)up + 1) - p;
+  return i;
+}
+
+// How many bytes at the end of str are a character cut off by the end of the read.
+static int utf8_incomplete_tail(const char* str, int len) {
+  for (int i = 1; i <= 3 && i <= len; ++i) {
+    unsigned char c = str[len - i];
+    if ((c & 0xC0) == 0x80)
+      continue;
+    return utf8_sequence_length(c) > i ? i : 0;
+  }
+  return 0;
 }
 
 static int codepoint_to_utf8(unsigned int codepoint, char* target) {
@@ -1111,14 +1140,7 @@ static int translate_charset(charset_e charset, int codepoint) {
   return codepoint;
 }
 
-static int terminal_output(terminal_t* terminal, const char* str, int len) {
-  if (terminal->debug)  {
-    FILE* file = fopen("terminal.log", "ab");
-    if (file) {
-      fwrite(str, sizeof(char), len, file);
-      fclose(file);
-    }
-  }
+static int terminal_output_chunk(terminal_t* terminal, const char* str, int len) {
   unsigned int codepoint;
   int total_shifts = 0;
   int offset = 0;
@@ -1183,7 +1205,7 @@ static int terminal_output(terminal_t* terminal, const char* str, int len) {
       }
       ++offset;
     } else {
-      offset += utf8_to_codepoint(&str[offset], &codepoint);
+      offset += utf8_to_codepoint(&str[offset], len - offset, &codepoint);
       if (codepoint != '\033')
         view->last_graphical_character = 0;
       switch (codepoint) {
@@ -1291,6 +1313,37 @@ static int terminal_output(terminal_t* terminal, const char* str, int len) {
     return 0;
   }
 #endif
+
+// Output from the program, as it's read: a read can end in the middle of a
+// character, whose start is kept for the next.
+static int terminal_output(terminal_t* terminal, const char* str, int len) {
+  if (terminal->debug)  {
+    FILE* file = fopen("terminal.log", "ab");
+    if (file) {
+      fwrite(str, sizeof(char), len, file);
+      fclose(file);
+    }
+  }
+  int total_shifts = 0;
+  if (terminal->utf8_pending_length > 0) {
+    int needed = utf8_sequence_length(terminal->utf8_pending[0]);
+    while (terminal->utf8_pending_length < needed && len > 0 && (*str & 0xC0) == 0x80) {
+      terminal->utf8_pending[terminal->utf8_pending_length++] = *str++;
+      --len;
+    }
+    if (terminal->utf8_pending_length < needed && len == 0)
+      return 0;
+    // complete, or cut short by a byte that isn't part of it (then it's U+FFFD)
+    int pending_length = terminal->utf8_pending_length;
+    terminal->utf8_pending_length = 0;
+    total_shifts += terminal_output_chunk(terminal, terminal->utf8_pending, pending_length);
+  }
+  int tail = utf8_incomplete_tail(str, len);
+  total_shifts += terminal_output_chunk(terminal, str, len - tail);
+  memcpy(terminal->utf8_pending, &str[len - tail], tail);
+  terminal->utf8_pending_length = tail;
+  return total_shifts;
+}
 
 static int terminal_update(terminal_t* terminal, void (*callback)(char*, int, void*), void* data, int* total_shifts) {
   if (terminal->mode == MODE_DUMMY)
@@ -1816,8 +1869,13 @@ static int f_terminal_lines(lua_State* L) {
     }
     start = 0;
   }
+  // the alternate buffer has no scrollback: rows above it are left out
+  if (start < 0) {
+    remaining_lines += start;
+    start = 0;
+  }
   if (remaining_lines > 0) {
-    remaining_lines = min(remaining_lines, terminal->lines);
+    remaining_lines = min(remaining_lines, terminal->lines - start);
     for (int y = 0; y < remaining_lines; ++y) {
       output_line(L, &view->buffer[(y + start) * terminal->columns], &view->buffer[(y + start + 1) * terminal->columns], view->overflows[y + start]);
       lua_rawseti(L, -2, ++total_lines);
@@ -1947,6 +2005,7 @@ static int f_terminal_new(lua_State* L) {
 
 // Back to the normal buffer, with the modes a program set reset, for the next one.
 static void terminal_reset_modes(terminal_t* terminal) {
+  terminal->utf8_pending_length = 0;
   if (terminal->current_view != VIEW_NORMAL_BUFFER)
     terminal_switch_buffer(terminal, VIEW_NORMAL_BUFFER);
   view_t* view = &terminal->views[VIEW_NORMAL_BUFFER];
