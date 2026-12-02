@@ -3,6 +3,11 @@ local common = require "core.common"
 local config = {}
 
 config.fps = 60
+
+---The UI scale (SCALE), applied before plugins load; nil: the one from LITE_SCALE (or
+---GDK_SCALE, QT_SCALE_FACTOR), else the desktop's scale setting (not on macOS), else 1.
+---@type number?
+config.scale = nil
 config.max_log_items = 800
 config.message_timeout = 5
 -- seconds the mouse rests on something before its tooltip shows (core.tooltip)

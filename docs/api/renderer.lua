@@ -57,7 +57,7 @@ function renderer.font.group(fonts) end
 ---
 ---Clones a font object into a new one.
 ---
----@param size? number Optional new size for cloned font.
+---@param size? number Optional new size for cloned font (default: its size, unscaled).
 ---@param options? renderer.fontoptions
 ---
 ---@return renderer.font
@@ -114,6 +114,27 @@ function renderer.font:get_size() end
 function renderer.font:set_size(size) end
 
 ---
+---The font's size in pixels, as drawn: its size times the font scale, and for a
+---zoomable font times the font zoom too. What to compare to notice a zoom.
+---
+---@return number
+function renderer.font:get_pixel_size() end
+
+---
+---Make the font (each font of a group) follow the editor font zoom
+---(`renderer.set_font_zoom`), or not. Copies of a zoomable font are zoomable.
+---The core makes style.code_font and style.syntax_fonts zoomable.
+---
+---@param zoomable boolean
+function renderer.font:set_zoomable(zoomable) end
+
+---
+---Whether the font follows the editor font zoom.
+---
+---@return boolean
+function renderer.font:is_zoomable() end
+
+---
 ---Get the current path of the font as a string if a single font or as an
 ---array of strings if a group font.
 ---
@@ -135,10 +156,24 @@ function renderer.get_font_scale() end
 
 ---
 ---Set the scale fonts are drawn at, re-rasterizing every font. The core keeps it
----at SCALE (start.lua, the scale plugin); set them together.
+---at SCALE: change both with core.scale.set.
 ---
 ---@param scale number
 function renderer.set_font_scale(scale) end
+
+---
+---Get the editor font zoom: zoomable fonts are drawn at their size times the
+---font scale times it.
+---
+---@return number
+function renderer.get_font_zoom() end
+
+---
+---Set the editor font zoom, re-rasterizing the zoomable fonts (core.scale.set_font_zoom
+---does it, keeping the views' scroll positions).
+---
+---@param zoom number
+function renderer.set_font_zoom(zoom) end
 
 ---
 ---Get the size of the screen area been rendered.

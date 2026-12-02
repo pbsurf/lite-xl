@@ -635,7 +635,7 @@ end
 -- row height: the font's, plus line_spacing rounded to whole pixels
 function TerminalView:get_line_height()
   local font = self.options.font
-  return font:get_height() + math.floor(self.options.line_spacing * font:get_size() * SCALE + 0.5)
+  return font:get_height() + math.floor(self.options.line_spacing * font:get_pixel_size() + 0.5)
 end
 
 
@@ -649,7 +649,7 @@ function TerminalView:update()
   end
   -- not while hidden (a collapsed panel): shrunk to a line, a terminal would push
   -- what's on screen to the scrollback, and it doesn't come back
-  if self.size.x > 0 and self.size.y > 0 and ((self.last_font_size and self.last_font_size ~= self.options.font:get_size() * SCALE) or not self.terminal or self.last_size.x ~= self.size.x or self.last_size.y ~= self.size.y) then
+  if self.size.x > 0 and self.size.y > 0 and ((self.last_font_size and self.last_font_size ~= self.options.font:get_pixel_size()) or not self.terminal or self.last_size.x ~= self.size.x or self.last_size.y ~= self.size.y) then
     local padding_x, padding_y = self:get_padding()
     self.columns = math.max(math.floor((self.size.x - padding_x*2) / self.options.font:get_width("W")), 1)
     self.lines = math.max(math.floor((self.size.y - padding_y*2) / self:get_line_height()), 1)
@@ -710,7 +710,7 @@ function TerminalView:update()
       end)
     end
   end
-  self.last_font_size = self.options.font:get_size() * SCALE -- in pixels: changes with the scale too
+  self.last_font_size = self.options.font:get_pixel_size() -- changes with the scale and the zoom too
 end
 
 

@@ -14,7 +14,8 @@ ARCH = "Architecture-OperatingSystem"
 PLATFORM = "Operating System"
 
 ---The current UI scale: sizes in pixels are multiplied by it, except font sizes,
----which the renderer scales (renderer.set_font_scale, kept equal to SCALE).
+---which the renderer scales (renderer.set_font_scale, kept equal to SCALE). Change it
+---with core.scale.set; config.scale sets it at startup.
 ---@type number
 SCALE = 1.0
 

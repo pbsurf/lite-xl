@@ -120,7 +120,8 @@ typedef struct RenFont {
 #ifdef LITE_USE_SDL_RENDERER
   int scale;
 #endif
-  float size, space_advance; // size: logical, rasterized at size * font_scale
+  float size, space_advance; // size: logical, rasterized at font_pixel_size()
+  bool zoomable; // also scaled by font_zoom (the editor fonts)
   float letter_spacing, letter_spacing_px; // extra advance per character: em, and in pixels at this size
   unsigned short baseline, height, tab_size;
   unsigned short underline_thickness;
@@ -135,6 +136,14 @@ static RenFont *all_fonts;
 // Fonts are rasterized at their size times this (the UI scale, SCALE in Lua), so
 // sizes are given unscaled, and a change of scale needs no font to be reloaded
 static float font_scale = 1;
+// The editor font zoom: zoomable fonts (the code and syntax fonts, and copies of them)
+// are rasterized at their size times font_scale times this
+static float font_zoom = 1;
+
+// a font's size in window coordinates
+static float font_pixel_size(RenFont *font) {
+  return font->size * font_scale * (font->zoomable ? font_zoom : 1);
+}
 
 #ifdef LITE_USE_SDL_RENDERER
 void update_font_scale(RenWindow *window_renderer, RenFont **fonts) {
@@ -288,7 +297,7 @@ static SDL_Surface *font_allocate_glyph_surface(RenFont *font, FT_GlyphSlot slot
     // allocate a new surface array, and a surface
     int h = FONT_HEIGHT_OVERFLOW_PX + (double) font->face->size->metrics.height / 64.0f;
     if (h <= FONT_HEIGHT_OVERFLOW_PX) h += slot->bitmap.rows;
-    if (h <= FONT_HEIGHT_OVERFLOW_PX) h += font->size * font_scale;
+    if (h <= FONT_HEIGHT_OVERFLOW_PX) h += font_pixel_size(font);
     int depth = 0;
     SDL_PixelFormat format = glyphformat_to_pixelformat(glyph_format, &depth);
     atlas->surfaces = check_alloc(SDL_realloc(atlas->surfaces, sizeof(SDL_Surface *) * (atlas->nsurface + 1)));
@@ -460,7 +469,7 @@ static void font_file_close(FT_Stream stream) {
 
 static int font_set_face_metrics(RenFont *font, FT_Face face) {
   FT_Error err;
-  const float size = font->size * font_scale; // in window coordinates
+  const float size = font_pixel_size(font); // in window coordinates
   float pixel_size = size;
   #ifdef LITE_USE_SDL_RENDERER
   pixel_size *= font->scale;
@@ -541,8 +550,9 @@ RenFont* ren_font_copy(RenWindow *window_renderer, RenFont* font, float size, ER
   style = style == -1 ? font->style : style;
 
   RenFont *copy = ren_font_load(window_renderer, font->path, size, antialiasing, hinting, style); // SDL_SetError() will be called appropriately
-  if (copy && font->letter_spacing != 0) {
+  if (copy && (font->letter_spacing != 0 || font->zoomable)) {
     copy->letter_spacing = font->letter_spacing;
+    copy->zoomable = font->zoomable; // a copy of an editor font is one too
     font_set_face_metrics(copy, copy->face);
   }
   return copy;
@@ -614,6 +624,39 @@ void ren_set_font_scale(float scale) {
     font_clear_glyph_cache(font);
     font_set_face_metrics(font, font->face);
   }
+}
+
+float ren_get_font_zoom(void) {
+  return font_zoom;
+}
+
+void ren_set_font_zoom(float zoom) {
+  if (zoom == font_zoom) return;
+  font_zoom = zoom;
+  for (RenFont *font = all_fonts; font; font = font->next) {
+    if (!font->zoomable) continue;
+    font_clear_glyph_cache(font);
+    font_set_face_metrics(font, font->face);
+  }
+}
+
+bool ren_font_group_is_zoomable(RenFont **fonts) {
+  return fonts[0]->zoomable;
+}
+
+void ren_font_group_set_zoomable(RenFont **fonts, bool zoomable) {
+  for (int i = 0; i < FONT_FALLBACK_MAX && fonts[i]; ++i) {
+    if (fonts[i]->zoomable == zoomable) continue;
+    fonts[i]->zoomable = zoomable;
+    if (font_zoom != 1) {
+      font_clear_glyph_cache(fonts[i]);
+      font_set_face_metrics(fonts[i], fonts[i]->face);
+    }
+  }
+}
+
+float ren_font_group_get_pixel_size(RenFont **fonts) {
+  return font_pixel_size(fonts[0]);
 }
 
 int ren_font_group_get_height(RenFont **fonts) {

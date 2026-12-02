@@ -123,7 +123,7 @@ static bool font_retrieve(lua_State* L, RenFont** fonts, int idx) {
 static int f_font_copy(lua_State *L) {
   RenFont* fonts[FONT_FALLBACK_MAX];
   bool table = font_retrieve(L, fonts, 1);
-  float size = lua_gettop(L) >= 2 ? luaL_checknumber(L, 2) : ren_font_group_get_height(fonts);
+  float size = lua_gettop(L) >= 2 && !lua_isnil(L, 2) ? luaL_checknumber(L, 2) : ren_font_group_get_size(fonts);
   int style = -1;
   ERenFontHinting hinting = -1;
   ERenFontAntialiasing antialiasing = -1;
@@ -250,6 +250,36 @@ static int f_set_font_scale(lua_State *L) {
   float scale = luaL_checknumber(L, 1);
   luaL_argcheck(L, scale > 0, 1, "the scale must be positive");
   ren_set_font_scale(scale);
+  return 0;
+}
+
+static int f_font_get_pixel_size(lua_State *L) {
+  RenFont* fonts[FONT_FALLBACK_MAX]; font_retrieve(L, fonts, 1);
+  lua_pushnumber(L, ren_font_group_get_pixel_size(fonts));
+  return 1;
+}
+
+static int f_font_set_zoomable(lua_State *L) {
+  RenFont* fonts[FONT_FALLBACK_MAX]; font_retrieve(L, fonts, 1);
+  ren_font_group_set_zoomable(fonts, lua_toboolean(L, 2));
+  return 0;
+}
+
+static int f_font_is_zoomable(lua_State *L) {
+  RenFont* fonts[FONT_FALLBACK_MAX]; font_retrieve(L, fonts, 1);
+  lua_pushboolean(L, ren_font_group_is_zoomable(fonts));
+  return 1;
+}
+
+static int f_get_font_zoom(lua_State *L) {
+  lua_pushnumber(L, ren_get_font_zoom());
+  return 1;
+}
+
+static int f_set_font_zoom(lua_State *L) {
+  float zoom = luaL_checknumber(L, 1);
+  luaL_argcheck(L, zoom > 0, 1, "the zoom must be positive");
+  ren_set_font_zoom(zoom);
   return 0;
 }
 
@@ -558,6 +588,8 @@ static const luaL_Reg lib[] = {
   { "get_size",           f_get_size           },
   { "get_font_scale",     f_get_font_scale     },
   { "set_font_scale",     f_set_font_scale     },
+  { "get_font_zoom",      f_get_font_zoom      },
+  { "set_font_zoom",      f_set_font_zoom      },
   { "save_screenshot",    f_save_screenshot    },
   { "begin_frame",        f_begin_frame        },
   { "end_frame",          f_end_frame          },
@@ -582,6 +614,9 @@ static const luaL_Reg fontLib[] = {
   { "get_height",         f_font_get_height         },
   { "get_size",           f_font_get_size           },
   { "set_size",           f_font_set_size           },
+  { "get_pixel_size",     f_font_get_pixel_size     },
+  { "set_zoomable",       f_font_set_zoomable       },
+  { "is_zoomable",        f_font_is_zoomable        },
   { "get_path",           f_font_get_path           },
   { NULL, NULL }
 };

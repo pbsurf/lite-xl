@@ -329,7 +329,7 @@ function StatusView:register_docview_items()
       -- a pilcrow, the usual symbol for formatting marks (the gear suggests settings);
       -- it hangs below the baseline, so it's raised to center it on the capitals
       local t = { style.text, style.font,
-        { text = "¶", y = -math.floor(style.font:get_size() * SCALE * 0.11 + 0.5) } }
+        { text = "¶", y = -math.floor(style.font:get_pixel_size() * 0.11 + 0.5) } }
       if indent_type ~= config.tab_type or indent_size ~= config.indent_size then
         table.insert(t, (indent_type == "hard" and "  tabs: " or "  spaces: ") .. indent_size)
       end

@@ -39,6 +39,12 @@ void update_font_scale(RenWindow *window_renderer, RenFont **fonts);
 /* the scale fonts are rasterized at: their sizes are unscaled */
 float ren_get_font_scale(void);
 void ren_set_font_scale(float scale);
+/* the editor font zoom, of zoomable fonts only (and copies of them) */
+float ren_get_font_zoom(void);
+void ren_set_font_zoom(float zoom);
+bool ren_font_group_is_zoomable(RenFont **font);
+void ren_font_group_set_zoomable(RenFont **font, bool zoomable);
+float ren_font_group_get_pixel_size(RenFont **font);
 void ren_font_group_set_tab_size(RenFont **font, int n);
 void ren_font_group_set_letter_spacing(RenFont **font, float em);
 float ren_font_group_get_letter_spacing(RenFont **font);

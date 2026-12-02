@@ -215,7 +215,7 @@ end
 -- changes, or after the document is reloaded.
 function DocView:get_max_line_width()
   local font = self:get_font()
-  local font_size = font:get_size() * SCALE
+  local font_size = font:get_pixel_size()
   local _, indent_size = self.doc:get_indent_info()
   if not self.max_line_width
     or font ~= self.max_line_width_font

@@ -196,7 +196,7 @@ function DocView:draw_line_text(idx, x, y)
   end
 
   local font = (self:get_font() or style.syntax_fonts["whitespace"] or style.syntax_fonts["comment"])
-  local font_size = font:get_size() * SCALE -- in pixels: also changes with the scale
+  local font_size = font:get_pixel_size() -- changes with the scale and the zoom too
   local _, indent_size = self.doc:get_indent_info()
 
   reset_cache_if_needed()

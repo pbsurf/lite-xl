@@ -44,7 +44,8 @@ style.syntax = setmetatable({}, syntax_fallback_mt)
 -- The syntax highlighter will take existing values from this table and
 -- override style.code_font on a per-token basis, so you can choose to eg.
 -- render comments in an italic font if you want to.
-style.syntax_fonts = setmetatable({}, syntax_fallback_mt)
+-- (a metatable of its own: core.scale adds to it)
+style.syntax_fonts = setmetatable({}, { __index = syntax_fallback_mt.__index })
 -- style.syntax_fonts["comment"] = renderer.font.load(path_to_font, size_of_font, rendering_options)
 
 style.log = {}

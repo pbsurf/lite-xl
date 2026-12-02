@@ -226,6 +226,7 @@ end
 local function reload_customizations()
   local user_error = not core.load_user_directory()
   local project_error = not core.load_project_module()
+  require("core.scale").apply_config()
   if user_error or project_error then
     -- Use core.add_thread to delay opening the LogView, as opening
     -- it directly here disturbs the normal save operations.
@@ -1057,6 +1058,10 @@ function core.init()
     system.show_fatal_error("Error", "Please restart Lite XL with a readable project directory.")
     os.exit(1)
   end
+
+  -- config.scale, from the user and project modules, before the plugins: they see the
+  -- final SCALE; and the editor fonts made zoomable, so that copies made of them are
+  require("core.scale").apply_config()
 
   -- Load core plugins after user ones to let the user override them
   local plugins_success, plugins_refuse_list = core.load_plugins()
