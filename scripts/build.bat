@@ -4,8 +4,9 @@ rem The compiler and linker processes inherit the priority. The build is just as
 rem Usage: scripts\build.bat [ninja arguments...]   e.g. scripts\build.bat -j 10, scripts\build.bat lite-xl
 rem
 rem A running lite-xl.exe (or a native add-on module it loaded) can't be overwritten, but it can be
-rem renamed: those in use are moved aside to <name>.<n>.old, so the build links a new one in their
-rem place and running instances carry on. The .old files are deleted once nothing uses them.
+rem renamed: those in use are moved aside to <name>.<n>.old, and copied back in their place, so the
+rem build can link a new one there and running instances carry on, while a build of other targets
+rem leaves a working one. The .old files are deleted once nothing uses them.
 setlocal EnableDelayedExpansion
 set "build=%~dp0..\build"
 if exist "%build%" (
@@ -21,5 +22,8 @@ exit /b %errorlevel%
 if not exist "%~1" exit /b 0
 rem opening the file for appending (which writes nothing) fails while it's in use
 2>nul (>>"%~1" call ) && exit /b 0
-move /y "%~1" "%~1.!RANDOM!.old" >nul
+set "old=%~1.!RANDOM!.old"
+move /y "%~1" "!old!" >nul
+rem a copy in its place (with its time), so that a build of other targets leaves a working one
+copy /y "!old!" "%~1" >nul
 exit /b 0
