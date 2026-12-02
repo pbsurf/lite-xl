@@ -299,6 +299,14 @@ init_lua:
   lua_pushstring(L, LITE_ARCH_TUPLE);
   lua_setglobal(L, "ARCH");
 
+  // whether `lite-xl lpm ...` runs lpm (else it would start the editor)
+#ifdef LITE_BUILTIN_LPM
+  lua_pushboolean(L, 1);
+#else
+  lua_pushboolean(L, 0);
+#endif
+  lua_setglobal(L, "BUILTIN_LPM");
+
 #ifndef SDL_PLATFORM_APPLE
   /* The default SCALE (start.lua: unless set in the environment) is the desktop's
   ** scale setting for the window's display, read once at startup, before any font is

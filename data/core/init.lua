@@ -1477,8 +1477,15 @@ local function apply_plugin_state()
 end
 
 
+---The plugins core.load_plugins found, in the order they loaded: name, the plugins
+---directory it's in (a later one of the same name replaces it) and whether it loaded
+---(false: off, refused for its mod-version, or an error).
+---@type { name: string, dir: string, loaded: boolean }[]
+core.plugin_list = {}
+
 function core.load_plugins()
   apply_plugin_state()
+  core.plugin_list = {}
   local no_errors = true
   local refused_list = {
     userdir = {dir = USERDIR, plugins = {}},
@@ -1535,6 +1542,8 @@ function core.load_plugins()
   local load_start = system.get_time()
   for _, plugin in ipairs(ordered) do
     if plugin.valid then
+      local entry = { name = plugin.name, dir = plugin.dir, loaded = false }
+      table.insert(core.plugin_list, entry)
       if not config.skip_plugins_version and not plugin.version_match then
         core.log_quiet(
           "Version mismatch for plugin %q from %s",
@@ -1545,6 +1554,7 @@ function core.load_plugins()
       elseif config.plugins[plugin.name] ~= false then
         local start = system.get_time()
         local ok = core.try(require, "plugins." .. plugin.name)
+        entry.loaded = ok
         if ok then
           core.log_quiet(
             "Loaded plugin %q from %s in %.1fms",

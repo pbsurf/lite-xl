@@ -95,6 +95,13 @@ upstream's `release/v2.1.x`. Additions to the editor:
   machine's state like the plugins lpm installs there. A plugin loads only if
   neither that nor the config (`config.plugins.<name> = false`) turns it off;
   `core.plugin_enabled(name)` says which did.
+* **Plugin manager** (`data/plugins/plugin_manager`): `plugin-manager:show` lists
+  the add-ons lpm knows and the plugins found (Enter or a right click on one:
+  Install, Uninstall, Reinstall, Turn On/Off; typing filters), and there are
+  commands for each (`plugin-manager:install`, `:uninstall`, `:enable`, `:disable`,
+  `:upgrade`, `:refresh`, `:add-repository`, `:remove-repository`). It runs
+  `lite-xl lpm` (or the lpm executable in `config.plugins.plugin_manager.lpm`) in
+  the background, and offers a restart when a change needs one.
 * **Ctrl+P modes**, as in VS Code: `>` runs a command, `:` goes to a line, and
   with lsp `@` finds a symbol in the file (listed in document order, nested,
   with signatures, from the one at the cursor; `@@` A–Z) and `#` one in the
