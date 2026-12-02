@@ -27,9 +27,10 @@ endforeach()
 
 if(NOT ADDONS)
   set(ADDONS
-    widget shapes lsp lintplus build debugger repl language_yaml tab_switcher tab_overflow
-    menubar headerbar highlight_selection search_ui ephemeral_tabs navigate nerdicons terminal
-    spellcheck openurl gitfiles qtcreator)
+    widget shapes lsp lintplus build debug cells repl language_yaml hexview tab_switcher
+    tab_overflow menubar headerbar breadcrumbs highlight_selection search_ui navigate nerdicons
+    terminal spellcheck openurl gitfiles gitkit qtcreator autoinsert lfautoinsert unsaved_lines
+    paste_indent bracketmatch)
 endif()
 
 # ---- upstream add-ons: <id> <dest under USERDIR> <url> <sha256> ---------------------------
