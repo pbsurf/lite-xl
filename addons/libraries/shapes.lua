@@ -1,4 +1,6 @@
 -- Antialiased shapes drawn with renderer.draw_path (added in pbsurf/lite-xl).
+local common = require "core.common"
+
 local shapes = {}
 
 ---@class shapes.squiggle_options
@@ -44,11 +46,7 @@ end
 ---@param color renderer.color
 ---@param thickness? number Stroke width (default size / 7, at least 1 * SCALE)
 function shapes.checkmark(x, y, size, color, thickness)
-  renderer.draw_path({
-    "M", x + size * 0.1, y + size * 0.55,
-    "L", x + size * 0.38, y + size * 0.82,
-    "L", x + size * 0.9, y + size * 0.2,
-  }, color, thickness or math.max(SCALE, size / 7))
+  common.draw_checkmark(x, y, size, color, thickness)
 end
 
 -- a quarter circle as a cubic Bézier: control points this far along the tangents

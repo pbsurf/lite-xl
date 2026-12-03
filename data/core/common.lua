@@ -434,6 +434,21 @@ function common.italic_font(font)
 end
 
 
+---Draws a check mark (✓), antialiased, fitted in the square x, y, size, size (not
+---every font has the character).
+---@param x number
+---@param y number
+---@param size number
+---@param color renderer.color
+---@param thickness? number the stroke's width (default size / 7, at least SCALE)
+function common.draw_checkmark(x, y, size, color, thickness)
+  renderer.draw_path({
+    "M", x + size * 0.1, y + size * 0.55,
+    "L", x + size * 0.38, y + size * 0.82,
+    "L", x + size * 0.9, y + size * 0.2,
+  }, color, thickness or math.max(SCALE, size / 7))
+end
+
 ---Draws a filled, antialiased circle.
 ---@param cx number
 ---@param cy number

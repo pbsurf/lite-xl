@@ -17,6 +17,7 @@ local DIVIDER = {}
 ---@field info string|nil If provided, this text is displayed on the right side of the menu.
 ---Without it, the key binding of `command`, if any, is displayed there.
 ---@field active boolean|nil If true, the text is drawn in the accent color (e.g. the current choice).
+---@field checked boolean|nil If true, a check mark is drawn on the right side (after any info).
 ---@field disabled boolean|nil If true, the item is dimmed and can't be chosen; set on
 ---show for items whose command wouldn't act (see `command.enabled`).
 ---@field command string|fun()
@@ -59,6 +60,11 @@ function ContextMenu:new()
   self.current_scale = SCALE
 end
 
+-- the size of a checked item's check mark
+local function check_size()
+  return math.floor(style.font:get_height() * 0.7)
+end
+
 local function get_item_size(item)
   local lw, lh
   if item == DIVIDER then
@@ -68,6 +74,9 @@ local function get_item_size(item)
     lw = style.font:get_width(item.text)
     if item.info then
       lw = lw + style.padding.x + style.font:get_width(item.info)
+    end
+    if item.checked then
+      lw = lw + style.padding.x + check_size()
     end
     lh = style.font:get_height() + style.padding.y
   end
@@ -355,8 +364,14 @@ function ContextMenu:draw_context_menu()
 
       local color = item.disabled and style.dim or item.active and style.accent or style.text
       common.draw_text(style.font, color, item.text, "left", x + style.padding.x, y, w, h)
+      local right = w - style.padding.x
+      if item.checked then
+        local cs = check_size()
+        common.draw_checkmark(x + right - cs, y + math.floor((h - cs) / 2), cs, color)
+        right = right - cs - style.padding.x
+      end
       if item.info then
-        common.draw_text(style.font, style.dim, item.info, "right", x, y, w - style.padding.x, h)
+        common.draw_text(style.font, style.dim, item.info, "right", x, y, right, h)
       end
     end
   end
