@@ -26,6 +26,12 @@ local default_config = {
   inversion_key = "shift",
   -- lua pattern for escape sequences to ignore. nil to target all escapes to terminal. example value would be "ctrl%+[nwpf]"
   omit_escapes = nil,
+  -- true: every key a terminal can be sent goes to the program, the editor's shortcuts
+  -- too, but the terminal's own (copy, paste, scrolling...), ctrl+shift+<letter> and
+  -- tab with ctrl (no terminal has them) and those in editor_keys
+  all_keys = false,
+  -- with all_keys, the editor's still: to get out of the terminal
+  editor_keys = { "alt+t", "shift+alt+t" },
   -- the default shell to boot up in
   shell = default_shell,
   -- the arguments to pass to your shell
@@ -169,6 +175,11 @@ default_config.config_spec = set_config_default_values {
     label = "Inversion Key",
     description = "The key to press in combination with CTRL to send the shortcut to Lite XL instead of the terminal.",
     path = "inversion_key", type = "STRING",
+  },
+  {
+    label = "All Keys to the Terminal",
+    description = "Send the program every key a terminal can, the editor's shortcuts too (alt+t still leaves the terminal; ctrl+shift+<key> are still the editor's).",
+    path = "all_keys", type = "TOGGLE", default = false,
   },
   {
     label = "Omit Shortcuts",
@@ -1362,6 +1373,9 @@ command.add(input_predicate, {
   ["terminal:jump-left"] = function(view) view:input("\x1B[1;5D") end,
   ["terminal:home"] = function(view) view:input(view.terminal:cursor_keys_mode() == "application" and "\x1BOH" or "\x1B[H") end,
   ["terminal:end"] = function(view) view:input(view.terminal:cursor_keys_mode() == "application" and "\x1BOF" or "\x1B[F") end,
+  -- Esc and return, as xterm's alt+return: a new line in Claude Code's prompt and the
+  -- like, without running it; nothing at a bash prompt
+  ["terminal:meta-return"] = function(view) view:input("\x1B" .. view.options.newline) end,
   ["terminal:f1"]  = function(view) view:input("\x1BOP") end,
   ["terminal:f2"]  = function(view) view:input("\x1BOQ") end,
   ["terminal:f3"]  = function(view) view:input("\x1BOR") end,
@@ -1634,7 +1648,8 @@ keymap.add({
 local keys = {
   ["return"] = "terminal:return",
   ["ctrl+return"] = "terminal:return",
-  ["shift+return"] = "terminal:return",
+  ["shift+return"] = "terminal:meta-return",
+  ["alt+return"] = "terminal:meta-return",
   ["keypad enter"] = "terminal:return",
   ["ctrl+keypad enter"] = "terminal:return",
   ["shift+keypad enter"] = "terminal:return",
@@ -1741,6 +1756,103 @@ for c in ("abcdefghijklmnopqrstuvwxyz.,"):gmatch(".") do
   meta_keys[stroke] = name
 end
 keymap.add(meta_keys)
+
+-- Other keys, as xterm sends them: those no command takes in a terminal (shift, alt and
+-- ctrl with the cursor and editing keys, the function keys, alt+shift+<letter>,
+-- ctrl+space...), and with all_keys those the editor's commands would take.
+
+-- xterm's modifier parameter: 1 + shift 1, alt 2, ctrl 4
+local function modifier(mods) return 1 + (mods.shift and 1 or 0) + (mods.alt and 2 or 0) + (mods.ctrl and 4 or 0) end
+-- final characters of the keys sent as CSI 1;<mod> <final> (SS3 <final> unmodified)
+local CURSOR_FINALS = { up = "A", down = "B", right = "C", left = "D", home = "H", ["end"] = "F",
+  f1 = "P", f2 = "Q", f3 = "R", f4 = "S" }
+-- numbers of the keys sent as CSI <n>;<mod> ~
+local TILDE_NUMBERS = { insert = 2, delete = 3, pageup = 5, pagedown = 6, f5 = 15, f6 = 17,
+  f7 = 18, f8 = 19, f9 = 20, f10 = 21, f11 = 23, f12 = 24 }
+-- ctrl with a digit or symbol, as xterm sends it
+local CTRL_SYMBOLS = { ["2"] = "\0", ["@"] = "\0", ["3"] = "\x1B", ["["] = "\x1B", ["4"] = "\x1C",
+  ["\\"] = "\x1C", ["5"] = "\x1D", ["]"] = "\x1D", ["6"] = "\x1E", ["7"] = "\x1F", ["/"] = "\x1F",
+  ["-"] = "\x1F", ["8"] = "\x7F" }
+
+---What a terminal sends for key `key` (as keypressed events name it) with the modifiers
+---`mods` ({ ctrl, alt, shift }), as xterm does; nil if it has nothing for it (or the
+---key types text, which comes as text input).
+---@param view table the terminal view (its cursor keys mode, backspace and newline)
+---@return string?
+local function key_sequence(view, key, mods)
+  local m = modifier(mods)
+  if CURSOR_FINALS[key] then
+    if m > 1 then return "\x1B[1;" .. m .. CURSOR_FINALS[key] end
+    local ss3 = key:find("^f") or view.terminal:cursor_keys_mode() == "application"
+    return (ss3 and "\x1BO" or "\x1B[") .. CURSOR_FINALS[key]
+  elseif TILDE_NUMBERS[key] then
+    return "\x1B[" .. TILDE_NUMBERS[key] .. (m > 1 and (";" .. m) or "") .. "~"
+  end
+  local base
+  if key == "return" or key == "keypad enter" then base = view.options.newline
+  elseif key == "backspace" then base = mods.ctrl and "\b" or view.options.backspace
+  elseif key == "escape" and not mods.ctrl then base = "\x1B"
+  elseif key == "tab" and not mods.ctrl then
+    if mods.shift then return mods.alt and "\x1B\x1B[Z" or "\x1B[Z" end
+    base = "\t"
+  elseif key == "space" then base = mods.ctrl and "\0" or (not mods.shift and " ")
+  elseif #key == 1 then
+    if mods.ctrl then
+      -- ctrl+shift+<letter> is the editor's (no terminal tells it from ctrl+<letter>)
+      if key:find("^%a$") and not mods.shift then base = string.char(key:byte() - 96)
+      elseif not mods.shift then base = CTRL_SYMBOLS[key] end
+    elseif mods.alt and key ~= "[" then -- (Esc [ starts a control sequence)
+      if key:find("^%a$") then base = mods.shift and key:upper() or key
+      elseif not mods.shift then base = key end -- (shifted symbols depend on the layout)
+    end
+  end
+  if not base then return nil end
+  -- text comes as text input; alt adds Esc before
+  if not mods.alt and not mods.ctrl and #base == 1 and base:find("^[%g ]$") then return nil end
+  return (mods.alt and "\x1B" or "") .. base
+end
+
+-- a stroke with its modifiers in the keymap's order (ctrl, shift, alt)
+local function stroke_of(key, mods)
+  return (mods.ctrl and "ctrl+" or "") .. (mods.shift and "shift+" or "") .. (mods.alt and "alt+" or "") .. key
+end
+
+-- the key pressed in a terminal taking input: the view, the modifiers and the stroke
+local function terminal_stroke(k)
+  local view = core.active_view
+  if keymap.is_modifier(k) or not view:extends(TerminalView) or not view:accepts_input() then return end
+  local mods = { ctrl = keymap.modkeys.ctrl, alt = keymap.modkeys.alt, shift = keymap.modkeys.shift }
+  return view, mods, stroke_of(k, mods)
+end
+
+-- whether `stroke` is one of config.plugins.terminal.editor_keys
+local function is_editor_key(stroke)
+  for _, s in ipairs(config.plugins.terminal.editor_keys or {}) do
+    local mods = {}
+    local key = s:lower():gsub("(%a+)%+", function(m) mods[m] = true return "" end)
+    if stroke_of(key, mods) == stroke then return true end
+  end
+  return false
+end
+
+local keymap_on_key_pressed = keymap.on_key_pressed
+function keymap.on_key_pressed(k, ...)
+  local view, mods, stroke = terminal_stroke(k)
+  if not view then return keymap_on_key_pressed(k, ...) end
+  local conf = config.plugins.terminal
+  if conf.all_keys then
+    -- before the editor's commands: unless the terminal's own takes it (or the key is
+    -- the editor's still)
+    local cmd = keymap.get_command(stroke)
+    local own = type(cmd) == "string" and cmd:find("^terminal:")
+    local sequence = not own and not is_editor_key(stroke) and key_sequence(view, k, mods)
+    if sequence then view:input(sequence) return true end
+  end
+  if keymap_on_key_pressed(k, ...) then return true end
+  local sequence = key_sequence(view, k, mods)
+  if sequence then view:input(sequence) return true end
+  return false
+end
 
 if config.plugins.terminal.inversion_key then
   local settings = {}

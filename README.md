@@ -267,7 +267,11 @@ commit wanted. Ours:
   searches it in search_ui's pane, newest output first (`search_backward`). At the
   shell prompt ctrl+b, ctrl+p and ctrl+n are the editor's (tree view, find file,
   new document); full-screen programs (vim, less, tmux) get them. alt+letter sends
-  Meta unless the editor uses it in a terminal (alt+t, alt+i/j/k/l). ctrl+click
+  Meta unless the editor uses it in a terminal (alt+t, alt+i/j/k/l). Keys no
+  command takes there go to the program as xterm sends them (shift/alt/ctrl with the
+  cursor, editing and function keys, ctrl+space...); shift+enter and alt+enter send
+  Esc Enter (a new line in Claude Code's prompt). `all_keys` sends the program the
+  editor's shortcuts too, but ctrl+shift+<key> and alt+t (`editor_keys`). ctrl+click
   opens links: hyperlinks programs mark (OSC 8), and with openurl the URLs,
   files' paths (`path:line:col`) and directories' in the output. Right click for Copy, Paste, Find
   and Clear; the tab's menu has Rename and Duplicate. Its C
