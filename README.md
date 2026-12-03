@@ -98,8 +98,9 @@ upstream's `release/v2.1.x`. Additions to the editor:
 * **Opt-in add-on directories:** `core.add_addon_dir(dir, { opt_in = true })`
   adds a directory whose plugins load only when turned on: listed in
   `config.addons` (the add-ons a config uses, by id) or on in the plugin manager.
-  lite-xl adds its own `data/addons` (the add-ons a package ships) that way,
-  after the user module, so directories the user module added come first. The
+  lite-xl adds its own `data/addons` (the add-ons a package ships; in a build's
+  run tree, links to `addons/`) that way, before the user module (which can then
+  require them), as a fallback: directories the user module adds come first. The
   plugin manager lists their plugins and color themes as "included" (turned on
   and off, never installed; descriptions from the directory's `manifest.json`),
   and at the start installs `config.addons` ids found nowhere (upstream's) after
@@ -274,8 +275,9 @@ commit wanted. Ours:
   the build puts Windows Terminal's ConPTY (`conpty.dll`, `OpenConsole.exe`)
   beside it, which it uses instead of Windows' own (`-DLITE_CONPTY=OFF`: not):
   Windows 10's drops the mouse, so programs such as vim never see the wheel or clicks.
-* **spellcheck:** spell checking with hunspell (`/usr/share/hunspell/en_US` by
-  default), off until `spell-check:toggle` turns it on for a document. Identifiers
+* **spellcheck:** spell checking with hunspell (en_US by default: the user dir's
+  `dictionaries/`, offered for download when it's missing, else the system's
+  `/usr/share/hunspell`), off until `spell-check:toggle` turns it on for a document. Identifiers
   are checked by their camelCase / snake_case parts; the syntax's keywords, ALL
   CAPS words and URLs or paths are skipped. Right click a marked word for
   suggestions or "Add to Dictionary" (`spellcheck_words.txt` in the user dir).

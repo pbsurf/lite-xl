@@ -1,7 +1,7 @@
 {
   "compatibility": {
     "about": "Upstream add-ons and this fork's core (read by the plugin manager; the repository with this key is ours). Add-ons from other sources not listed as tested are shown as untested.",
-    "tested": ["json", "language_make", "font_symbols_nerdfont_mono_regular"],
+    "tested": ["font_symbols_nerdfont_mono_regular"],
     "replaced": {
       "ephemeral_tabs": "core's preview tabs (core.reusable)"
     },
