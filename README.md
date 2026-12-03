@@ -131,15 +131,12 @@ upstream's `release/v2.1.x`. Additions to the editor:
   there are commands for each (`plugin-manager:install`, `:uninstall`, `:enable`,
   `:disable`, `:upgrade`, `:refresh`, `:add-repository`, `:remove-repository`). The
   header's buttons filter the list, each with a menu of its values: Type, Status,
-  On, Tested (one value, or all) and Source (any of them, ticked); typing does
-  too: words match names and descriptions, and the buttons' tokens (`type:color`,
-  `type:!color`, `status:installed|available|upgradable|builtin|added`,
-  `on:off` (on is a plugin that loads or the color theme in use,
-  `core.color_theme`), `tested:no`, `source:<name>`) can be typed. The sources are lpm's repositories, or
-  exactly those in `config.plugins.plugin_manager.repositories` (first first, with
-  the repositories their manifests pull in) when it's set. Add-ons from other sources are marked
-  untested (`tested:no`) unless our `manifest.json`'s `compatibility` lists them
-  as tested;
+  On (a plugin that loads, the color theme in use), Tested (one value, or all) and
+  Source (any of them, ticked); typed words keep the add-ons whose names or
+  descriptions have them. The sources are lpm's repositories, or exactly those in
+  `config.plugins.plugin_manager.repositories` (first first, with the repositories
+  their manifests pull in) when it's set. Add-ons from other sources are marked
+  untested unless our `manifest.json`'s `compatibility` lists them as tested;
   installing the first one asks first, one listed as broken always does, and one
   it says core replaces (as ephemeral_tabs) isn't installed. Color themes and fonts
   aren't marked. It runs

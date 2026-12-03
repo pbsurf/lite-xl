@@ -1,20 +1,15 @@
 -- The plugin manager's list (plugin-manager:show): the add-ons lpm knows and the plugins and
 -- color themes core finds, one row each, with what can be done to them in a menu (Enter, or
--- a right click). The header's buttons filter the list, each with a menu of its values
--- (Type, Status, On, Tested: one value or all; Source: any of them, the menu staying open
--- while they're ticked). Typing filters too: words match names and descriptions, and the
--- buttons' tokens can be typed:
---   type:plugin|color|font|library|meta   status:installed|available|upgradable|builtin|added
---   on:on|off   tested:yes|no              source:<name>
--- keep rows with that (several values: any of them, as type:plugin,color; ! before the
--- value: not, as type:!color). status:installed is everything here, not merely available;
--- on:on is the plugins that load and the color theme in use, on:off the others here.
--- tested:no is an add-on from a source other than ours that our manifest's "compatibility"
--- doesn't list as tested (untested, broken or replaced by core); tested:yes the others.
+-- a right click). Typing filters it: the rows whose name or description has every word
+-- typed. The header's buttons filter it too, each with a menu of its values (Type, Status,
+-- On, Tested: one value or all; Source: any of them, the menu staying open while they're
+-- ticked). Status "installed" is everything here, not merely available; On "on" is the
+-- plugins that load and the color theme in use, "off" the others here. Tested "no" is an
+-- add-on from a source other than ours that our manifest's "compatibility" doesn't list as
+-- tested (untested, broken or replaced by core); "yes" the others.
 local core = require "core"
 local common = require "core.common"
 local command = require "core.command"
-local config = require "core.config"
 local keymap = require "core.keymap"
 local style = require "core.style"
 local View = require "core.view"
@@ -22,8 +17,8 @@ local ContextMenu = require "core.contextmenu"
 local RootView = require "core.rootview"
 local PluginManager = require "plugins.plugin_manager"
 
--- The filter buttons' menu: core's, but an item with `keep_open` (a value ticked in a group
--- taking several) leaves it open, its items remade.
+-- The view's menus (a filter button's, a row's actions): core's, but an item with
+-- `keep_open` (a value ticked in a group taking several) leaves it open, its items remade.
 local Dropdown = ContextMenu:extend()
 
 function Dropdown:new()
@@ -37,25 +32,23 @@ function Dropdown:refresh()
   self.selected, self.height = selected, self.items and self.items.height or 0
 end
 
+-- Selects an item that keeps the menu open, if the selected one does: true if it did.
+function Dropdown:keep_open_selected()
+  local selected = self:get_item_selected()
+  if not (selected and selected.keep_open and not selected.disabled) then return false end
+  self:on_selected(selected)
+  self:refresh()
+  return true
+end
+
 function Dropdown:on_mouse_pressed(button, px, py, clicks)
   if not self.show_context_menu then return false end
-  local selected = button == "left" and self:get_item_selected()
-  if selected and selected.keep_open and not selected.disabled then
-    self:on_selected(selected)
-    self:refresh()
-    return true
-  end
+  if button == "left" and self:keep_open_selected() then return true end
   return Dropdown.super.on_mouse_pressed(self, button, px, py, clicks)
 end
 
 function Dropdown:call_selected_item()
-  local selected = self:get_item_selected()
-  if selected and selected.keep_open and not selected.disabled then
-    self:on_selected(selected)
-    self:refresh()
-    return
-  end
-  Dropdown.super.call_selected_item(self)
+  if not self:keep_open_selected() then Dropdown.super.call_selected_item(self) end
 end
 
 local dropdown = Dropdown()
@@ -87,13 +80,14 @@ local STATUS_TEXT = {
   bundled = "built in",
   ["local"] = "added",
   included = "included",
-  incompatible = "incompatible",
 }
 
 function PluginView:new()
   PluginView.super.new(self)
   self.scrollable = true
   self.filter = ""
+  -- the buttons' choices, by group key: the values (any of them matches); none: all
+  self.chosen = {}
   self.all_rows = {}
   self.rows = {}
   self.sources = {}
@@ -122,30 +116,7 @@ end
 ---------------------------------------------------------------------------------------------
 -- Filtering
 
--- The filter's tokens: { words = { ... }, keys = { type = { values..., negated = bool }, ... } }
-local FILTER_KEYS = { type = true, status = true, source = true, on = true, tested = true }
-local VALUE_ALIASES = { on = { yes = "on", no = "off" }, status = { here = "installed" } }
-
-local function parse_filter(text)
-  local filter = { words = {}, keys = {} }
-  for token in text:lower():gmatch("%S+") do
-    local key, value = token:match("^(%a+):(.*)$")
-    if key and FILTER_KEYS[key] then
-      local negated = value:sub(1, 1) == "!"
-      if negated then value = value:sub(2) end
-      local values = { negated = negated }
-      for v in value:gmatch("[^,]+") do
-        table.insert(values, VALUE_ALIASES[key] and VALUE_ALIASES[key][v] or v)
-      end
-      if #values > 0 then filter.keys[key] = values end
-    else
-      table.insert(filter.words, token)
-    end
-  end
-  return filter
-end
-
--- the statuses a row's status counts as, for status:
+-- the statuses a row's status counts as, for the Status button
 local STATUS_CLASSES = {
   installed = { installed = true },
   orphan = { installed = true },
@@ -171,33 +142,32 @@ local function on_value(row)
   return core.plugin_enabled(row.id) and "on" or "off"
 end
 
--- "no" for an add-on not known to work with this fork's core, else "yes"
-local NOT_TESTED = { untested = true, broken = true, replaced = true }
-local function tested_value(row)
-  return NOT_TESTED[row.compat] and "no" or "yes"
-end
+-- what's said of an add-on not known to work with this fork's core (by row.compat)
+local COMPAT_TEXT = { untested = ", untested", replaced = ", replaced by core", broken = ", broken" }
 
--- source:<value> is a source's name exactly when one is called that, else part of one
-local function matches(row, filter, sources)
-  for _, word in ipairs(filter.words) do
+-- a row's value for each button's group
+local VALUE = {
+  type = function(row) return row.type end,
+  on = on_value,
+  tested = function(row) return COMPAT_TEXT[row.compat] and "no" or "yes" end,
+  source = function(row) return source_key(row.source) end,
+}
+
+-- whether row has every one of `words` (lower case) in its name or description, and one of
+-- the values chosen in each group
+local function matches(row, words, chosen)
+  for _, word in ipairs(words) do
     if not row.id:lower():find(word, 1, true) and not row.description:lower():find(word, 1, true) then
       return false
     end
   end
-  for key, values in pairs(filter.keys) do
+  for key, values in pairs(chosen) do
     local any = false
     for _, v in ipairs(values) do
-      if key == "type" then any = any or row.type == v
-      elseif key == "status" then any = any or (STATUS_CLASSES[row.status] or {})[v] == true
-      elseif key == "tested" then any = any or tested_value(row) == v
-      elseif key == "source" then
-        local s = source_key(row.source)
-        if sources[v] then any = any or s == v
-        else any = any or s:find(v, 1, true) ~= nil end
-      elseif key == "on" then any = any or on_value(row) == v
-      end
+      if key == "status" then any = any or (STATUS_CLASSES[row.status] or {})[v] == true
+      else any = any or VALUE[key](row) == v end
     end
-    if any == values.negated then return false end
+    if not any then return false end
   end
   return true
 end
@@ -208,7 +178,6 @@ end
 -- "installed, on", "built in, off *", "included, off (needed by lsp)", "built in color": the
 -- status, and for a plugin that's here whether it's on (* when that takes a restart), for
 -- the color theme in use "in use"
-local COMPAT_TEXT = { untested = ", untested", replaced = ", replaced by core", broken = ", broken" }
 
 local function status_text(row)
   local text = STATUS_TEXT[row.status] or row.status
@@ -233,13 +202,12 @@ end
 -- The rows: lpm's add-ons, and plugins and colors core finds that lpm doesn't know (from an
 -- added add-on directory, or copied in by hand), sorted by name. One core finds that lpm has
 -- only as available (ours, from an add-on directory) is here: "added". Libraries only with
--- show_libraries, or when the filter asks for them (type:library).
+-- show_libraries, or when the Type button asks for them.
 function PluginView:rebuild()
   local rows, seen = {}, {}
-  local filter = parse_filter(self.filter)
   local want_libraries = false
-  for _, v in ipairs(filter.keys.type or {}) do
-    if v == "library" and not filter.keys.type.negated then want_libraries = true end
+  for _, v in ipairs(self.chosen.type or {}) do
+    if v == "library" then want_libraries = true end
   end
   local found = { plugin = PluginManager.local_plugins(), color = PluginManager.local_colors() }
   for id, addon in pairs(PluginManager.addons or {}) do
@@ -310,9 +278,10 @@ function PluginView:rebuild()
   table.sort(rest)
   for _, name in ipairs(rest) do add_source(name) end
 
-  local shown = {}
+  local shown, words = {}, {}
+  for word in self.filter:lower():gmatch("%S+") do table.insert(words, word) end
   for _, row in ipairs(rows) do
-    if matches(row, filter, names) then table.insert(shown, row) end
+    if matches(row, words, self.chosen) then table.insert(shown, row) end
   end
   table.sort(shown, function(a, b) return a.id < b.id or (a.id == b.id and a.type < b.type) end)
   local selected = self.rows[self.selected]
@@ -343,8 +312,8 @@ function PluginView:get_line_height()
   return style.font:get_height() + style.padding.y
 end
 
--- The filter's groups: their tokens' key, label and values ({ value, label }); a group
--- with `multiple` takes several values (any of them matches), the others one.
+-- The buttons' groups: their key (in PluginView.chosen), label and values ({ value, label });
+-- a group with `multiple` takes several values (any of them matches), the others one.
 local GROUPS = {
   { key = "type", label = "Type", values = {
     { "plugin", "plugins" }, { "color", "colors" }, { "font", "fonts" }, { "library", "libraries" },
@@ -364,7 +333,7 @@ function PluginView:group_values(group)
   return values
 end
 
--- A group's button text: "Type: colors", "Source: lite-xl, local", "Type: not color"
+-- A group's button text: "Type: colors", "Source: lite-xl, local"
 function PluginView:button_text(group, values)
   if not values then return group.label .. ": all" end
   local labels = {}
@@ -373,17 +342,16 @@ function PluginView:button_text(group, values)
     for _, gv in ipairs(self:group_values(group)) do if gv[1] == v then label = gv[2] end end
     table.insert(labels, label)
   end
-  return group.label .. ": " .. (values.negated and "not " or "") .. table.concat(labels, ", ")
+  return group.label .. ": " .. table.concat(labels, ", ")
 end
 
 -- The header's layout (positions relative to the view): the filter line, then a button per
--- group, wrapping (a whole button at a time). Cached until the width, font, filter or rows
--- change.
+-- group, wrapping (a whole button at a time). Cached until the width or font change, or a
+-- rebuild.
 function PluginView:layout_header()
   local font, lh = style.font, self:get_line_height()
-  local cache_key = table.concat({ self.size.x, font:get_height(), self.filter }, "\0")
+  local cache_key = self.size.x .. "\0" .. font:get_height()
   if self.header and self.header.cache_key == cache_key then return self.header end
-  local filter = parse_filter(self.filter)
   local left, right = style.padding.x, self.size.x - style.padding.x
   local pad = style.padding.x / 2
   local arrow_w = style.icon_font:get_width("-")
@@ -391,7 +359,7 @@ function PluginView:layout_header()
   local x, y = left, style.padding.y / 2 + lh
   local buttons = {}
   for _, group in ipairs(GROUPS) do
-    local values = filter.keys[group.key]
+    local values = self.chosen[group.key]
     local text = self:button_text(group, values)
     local text_w = math.min(font:get_width(text), max_text)
     local w = pad + text_w + pad + arrow_w + pad
@@ -583,31 +551,24 @@ function PluginView:set_filter(text)
   self:select(1)
 end
 
----Sets the filter's token for `key` to `values` (a list; nil or empty: none), keeping the
----rest of the filter.
-function PluginView:set_filter_key(key, values)
-  local kept = {}
-  for t in self.filter:gmatch("%S+") do
-    if not t:lower():find("^" .. key .. ":") then table.insert(kept, t) end
-  end
-  if values and #values > 0 then table.insert(kept, key .. ":" .. table.concat(values, ",")) end
-  self:set_filter(table.concat(kept, " "))
+---Shows only the rows with one of `values` (a list; nil or empty: any) in group `key`.
+function PluginView:set_chosen(key, values)
+  self.chosen[key] = values and #values > 0 and values or nil
+  self:rebuild()
+  self:select(1)
 end
 
--- A group's value chosen in its menu: one value replaces the group's filter, or, in a
+-- A group's value chosen in its menu: one value replaces the group's choice, or, in a
 -- group with several (Source), is added or removed; nil (all) clears it.
 function PluginView:choose(group, value)
-  if value == nil then return self:set_filter_key(group.key, nil) end
-  if not group.multiple then return self:set_filter_key(group.key, { value }) end
-  local current = parse_filter(self.filter).keys[group.key]
+  if value == nil then return self:set_chosen(group.key, nil) end
+  if not group.multiple then return self:set_chosen(group.key, { value }) end
   local values, had = {}, false
-  if current and not current.negated then
-    for _, v in ipairs(current) do
-      if v == value then had = true else table.insert(values, v) end
-    end
+  for _, v in ipairs(self.chosen[group.key] or {}) do
+    if v == value then had = true else table.insert(values, v) end
   end
   if not had then table.insert(values, value) end
-  self:set_filter_key(group.key, values)
+  self:set_chosen(group.key, values)
 end
 
 -- The menu of a group's values, below its button.
@@ -615,9 +576,9 @@ function PluginView:open_menu(button)
   local view, group = self, button.group
   self.open_button = button
   dropdown.make_items = function()
-    local current = parse_filter(view.filter).keys[group.key]
+    local current = view.chosen[group.key]
     local active = {}
-    if current and not current.negated then for _, v in ipairs(current) do active[v] = true end end
+    for _, v in ipairs(current or {}) do active[v] = true end
     local items = {
       { text = "all", active = current == nil, info = current == nil and "✓" or "", keep_open = false,
         command = function() view:choose(group, nil) end },
@@ -663,7 +624,8 @@ function PluginView:on_mouse_pressed(button, x, y, clicks)
   local i = self:row_at(y)
   if i then
     self:select(i)
-    if button == "left" and clicks == 2 then command.perform("plugin-manager:actions") end
+    if button == "right" then self:show_actions(x, y)
+    elseif button == "left" and clicks == 2 then self:show_actions() end
     return true
   end
 end
@@ -707,17 +669,31 @@ function PluginView:actions()
     table.insert(items, { text = text, command = function() end, disabled = true })
   end
   -- filters from the row
-  local ContextMenu = require "core.contextmenu"
   table.insert(items, ContextMenu.DIVIDER)
-  local view = self
   if row.source ~= "" then
-    add("Show Only From " .. row.source, function() view:set_filter_key("source", { source_key(row.source) }) end)
+    add("Show Only From " .. row.source, function() self:set_chosen("source", { source_key(row.source) }) end)
   end
   local type_name = row.type:gsub("^%l", string.upper) .. (row.type == "library" and "" or "s")
   if row.type == "library" then type_name = "Libraries" end
-  add("Show Only " .. type_name, function() view:set_filter_key("type", { row.type }) end)
-  if self.filter ~= "" then add("Clear Filter", function() view:set_filter("") end) end
+  add("Show Only " .. type_name, function() self:set_chosen("type", { row.type }) end)
+  if self.filter ~= "" or next(self.chosen) then
+    add("Clear Filter", function() self.chosen = {} self:set_filter("") end)
+  end
   return items
+end
+
+---Shows the selected row's actions in a menu: at x, y, else below the row.
+function PluginView:show_actions(x, y)
+  if not self.rows[self.selected] then return end
+  if not x then
+    local _, oy = self:get_content_offset()
+    x = self.position.x + style.padding.x * 4
+    y = math.min(oy + self:get_header_height() + self.selected * self:get_line_height(),
+      self.position.y + self.size.y)
+  end
+  self.open_button = nil
+  dropdown.make_items = function() return self:actions() end
+  dropdown:show(x, y)
 end
 
 ---Opens the list, or goes to it if it's open.
@@ -733,12 +709,6 @@ function PluginView.open()
   return view
 end
 
-local function contextmenu()
-  if config.plugins.contextmenu == false then return nil end
-  local ok, menu = pcall(require, "plugins.contextmenu")
-  return ok and menu or nil
-end
-
 command.add(PluginView, {
   ["plugin-manager:select-previous"] = function(v) v:select(v.selected - 1) end,
   ["plugin-manager:select-next"] = function(v) v:select(v.selected + 1) end,
@@ -746,15 +716,7 @@ command.add(PluginView, {
   ["plugin-manager:select-page-down"] = function(v) v:select(v.selected + v:get_page_size()) end,
   ["plugin-manager:select-first"] = function(v) v:select(1) end,
   ["plugin-manager:select-last"] = function(v) v:select(#v.rows) end,
-  ["plugin-manager:actions"] = function(v)
-    local menu = contextmenu()
-    if not menu or not v.rows[v.selected] then return end
-    local _, oy = v:get_content_offset()
-    local y = oy + v:get_header_height() + v.selected * v:get_line_height()
-    v.menu_from_keyboard = true -- the selected row's (the position is below it)
-    menu:show(v.position.x + style.padding.x * 4, math.min(y, v.position.y + v.size.y))
-    v.menu_from_keyboard = nil
-  end,
+  ["plugin-manager:actions"] = function(v) v:show_actions() end,
 })
 
 command.add(function() return core.active_view:is(PluginView) and core.active_view.filter ~= "", core.active_view end, {
@@ -777,16 +739,5 @@ keymap.add({
   ["backspace"] = "plugin-manager:delete-filter-character",
   ["escape"] = "plugin-manager:clear-filter",
 })
-
--- the actions of the row right-clicked (selected first)
-local menu = contextmenu()
-if menu then
-  menu:register(function() return core.active_view:is(PluginView) end, function(x, y)
-    local view = core.active_view
-    local i = y and not view.menu_from_keyboard and view:row_at(y)
-    if i then view:select(i) end
-    return view:actions()
-  end)
-end
 
 return PluginView
