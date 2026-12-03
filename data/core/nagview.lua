@@ -285,12 +285,19 @@ function NagView:update()
   end
 end
 
+-- an "info" message's colors (style.nagbar_info, style.nagbar_info_text; themes may set
+-- them): calm, where the default (style.nagbar) is a warning's
+local INFO_BACKGROUND = { common.color "#2f5f8f" }
+
 local function draw_nagview_message(self)
   self:dim_window_content()
+  local info = self.kind == "info"
+  local background = info and (style.nagbar_info or INFO_BACKGROUND) or style.nagbar
+  local text = info and (style.nagbar_info_text or style.nagbar_text) or style.nagbar_text
 
   -- draw message's background
   local ox, oy = self:get_content_offset()
-  renderer.draw_rect(ox, oy, self.size.x, self.show_height, style.nagbar)
+  renderer.draw_rect(ox, oy, self.size.x, self.show_height, background)
 
   ox = ox + style.padding.x
 
@@ -299,7 +306,7 @@ local function draw_nagview_message(self)
   -- if there are other items, show it
   if #self.queue > 0 then
     local str = string.format("[%d]", #self.queue)
-    ox = common.draw_text(style.font, style.nagbar_text, str, "left", ox, oy, self.size.x, self.show_height)
+    ox = common.draw_text(style.font, text, str, "left", ox, oy, self.size.x, self.show_height)
     ox = ox + style.padding.x
   end
 
@@ -310,7 +317,7 @@ local function draw_nagview_message(self)
   oy = oy + style.padding.y + (area_height - message_height) / 2
   for _, msg_line in ipairs(self.lines) do
     local ty = oy + self:get_line_text_y_offset()
-    renderer.draw_text(style.font, msg_line, ox, ty, style.nagbar_text)
+    renderer.draw_text(style.font, msg_line, ox, ty, text)
     oy = oy + lh
   end
 
@@ -320,8 +327,8 @@ local function draw_nagview_message(self)
     local fx,fy = bx + BORDER_WIDTH, by + BORDER_WIDTH
 
     -- draw the button
-    renderer.draw_rect(bx,by,bw,bh, style.nagbar_text)
-    renderer.draw_rect(fx,fy,fw,fh, style.nagbar)
+    renderer.draw_rect(bx,by,bw,bh, text)
+    renderer.draw_rect(fx,fy,fw,fh, background)
 
     if i == self.hovered_item then -- draw underline
       local uw = fw - 2 * UNDERLINE_MARGIN
@@ -329,10 +336,10 @@ local function draw_nagview_message(self)
       local lx = fx + UNDERLINE_MARGIN + halfuw - (halfuw * self.underline_progress)
       local ly = fy + fh - UNDERLINE_MARGIN - UNDERLINE_WIDTH
       uw = uw * self.underline_progress
-      renderer.draw_rect(lx,ly,uw,UNDERLINE_WIDTH, style.nagbar_text)
+      renderer.draw_rect(lx,ly,uw,UNDERLINE_WIDTH, text)
     end
 
-    common.draw_text(style.font, style.nagbar_text, opt.text, "center", fx,fy,fw,fh)
+    common.draw_text(style.font, text, opt.text, "center", fx,fy,fw,fh)
   end
 
   self:draw_scrollbar()
@@ -367,6 +374,7 @@ function NagView:next()
     self.message = opts.message and opts.message .. "\n"
     self.options = opts.options
     self.on_selected = opts.on_selected
+    self.kind = opts.kind
 
     self.layout_key = nil
     self:update_layout()
@@ -386,8 +394,12 @@ function NagView:next()
   end
 end
 
-function NagView:show(title, message, options, on_select)
+---Shows a message with options (queued after one shown). `kind`: "info" for one that isn't
+---a warning (drawn in style.nagbar_info, not the warning red of style.nagbar).
+---@param kind? "info"
+function NagView:show(title, message, options, on_select, kind)
   local opts = {}
+  opts.kind = kind
   opts.title = assert(title, "No title")
   opts.message = assert(message, "No message")
   opts.options = assert(options, "No options")
