@@ -1591,6 +1591,10 @@ function core.load_project_module()
 end
 
 
+---The color theme in use: the last colors module core.reload_module loaded
+---(core.reload_module("colors.summer") -> "summer"), else the default.
+core.color_theme = "default"
+
 function core.reload_module(name)
   local old = package.loaded[name]
   package.loaded[name] = nil
@@ -1599,6 +1603,8 @@ function core.reload_module(name)
     for k, v in pairs(new) do old[k] = v end
     package.loaded[name] = old
   end
+  local theme = name:match("^colors%.(.+)$")
+  if theme then core.color_theme = theme end
 end
 
 
