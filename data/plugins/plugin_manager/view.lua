@@ -1,13 +1,17 @@
--- The plugin manager's list (plugin-manager:show): the add-ons lpm knows and the plugins
--- core found, one row each, with what can be done to them in a menu (Enter, or a right
--- click). Typing filters the list: words match names and descriptions, and
---   type:plugin|color|library        status:installed|builtin|added|available|upgradable|here
---   source:<name>                     on:yes|no
+-- The plugin manager's list (plugin-manager:show): the add-ons lpm knows and the plugins and
+-- color themes core finds, one row each, with what can be done to them in a menu (Enter, or
+-- a right click). The header's chips filter the list (Type, Status, On, Source: click one
+-- to add or remove it, "all" to clear its group). Typing filters too: words match names and
+-- descriptions, and the chips' tokens can be typed:
+--   type:plugin|color|font|library|meta   status:installed|available|upgradable|builtin|added
+--   on:on|off                              source:<name>
 -- keep rows with that (several values: any of them, as type:plugin,color; ! before the
--- value: not, as type:!color). status:here is everything not merely available.
+-- value: not, as type:!color). status:installed is everything here, not merely available;
+-- on:on is the plugins that load and the color theme in use, on:off the others here.
 local core = require "core"
 local common = require "core.common"
 local command = require "core.command"
+local config = require "core.config"
 local keymap = require "core.keymap"
 local style = require "core.style"
 local View = require "core.view"
@@ -21,7 +25,7 @@ local STATUS_TEXT = {
   installed = "installed",
   available = "available",
   upgradable = "upgradable",
-  orphan = "installed (no repository)",
+  orphan = "installed (no source)",
   core = "built in",
   bundled = "built in",
   ["local"] = "added",
@@ -32,7 +36,9 @@ function PluginView:new()
   PluginView.super.new(self)
   self.scrollable = true
   self.filter = ""
+  self.all_rows = {}
   self.rows = {}
+  self.sources = {}
   self.selected = 1
   self.generation = -1
   if not PluginManager.addons and not PluginManager.refreshing then
@@ -50,8 +56,18 @@ local function plain(text)
   return text
 end
 
+-- a source as a filter value: lower case, without spaces ("built in" -> built-in)
+local function source_key(source)
+  return (source:lower():gsub("%s+", "-"))
+end
+
+---------------------------------------------------------------------------------------------
+-- Filtering
+
 -- The filter's tokens: { words = { ... }, keys = { type = { values..., negated = bool }, ... } }
 local FILTER_KEYS = { type = true, status = true, source = true, on = true }
+local VALUE_ALIASES = { on = { yes = "on", no = "off" }, status = { here = "installed" } }
+
 local function parse_filter(text)
   local filter = { words = {}, keys = {} }
   for token in text:lower():gmatch("%S+") do
@@ -60,7 +76,9 @@ local function parse_filter(text)
       local negated = value:sub(1, 1) == "!"
       if negated then value = value:sub(2) end
       local values = { negated = negated }
-      for v in value:gmatch("[^,]+") do table.insert(values, v) end
+      for v in value:gmatch("[^,]+") do
+        table.insert(values, VALUE_ALIASES[key] and VALUE_ALIASES[key][v] or v)
+      end
       if #values > 0 then filter.keys[key] = values end
     else
       table.insert(filter.words, token)
@@ -71,18 +89,27 @@ end
 
 -- the statuses a row's status counts as, for status:
 local STATUS_CLASSES = {
-  installed = { installed = true, here = true },
-  orphan = { installed = true, here = true },
-  upgradable = { installed = true, upgradable = true, here = true },
-  core = { builtin = true, here = true },
-  bundled = { builtin = true, here = true },
-  ["local"] = { added = true, here = true },
+  installed = { installed = true },
+  orphan = { installed = true },
+  upgradable = { installed = true, upgradable = true },
+  core = { installed = true, builtin = true },
+  bundled = { installed = true, builtin = true },
+  ["local"] = { installed = true, added = true },
   available = { available = true },
 }
 
+-- whether row is a plugin that's here (it can be turned on or off)
+local function is_present_plugin(row)
+  return row.type == "plugin" and row.status ~= "available"
+end
+
+-- on: a plugin that loads, the color theme in use (core.color_theme); off: another that's here
 local function on_value(row)
-  if row.type ~= "plugin" or row.status == "available" then return nil end
-  return core.plugin_enabled(row.id) and "yes" or "no"
+  if row.type == "color" and row.status ~= "available" then
+    return core.color_theme == row.id and "on" or "off"
+  end
+  if not is_present_plugin(row) then return nil end
+  return core.plugin_enabled(row.id) and "on" or "off"
 end
 
 -- source:<value> is a source's name exactly when one is called that, else part of one
@@ -98,8 +125,9 @@ local function matches(row, filter, sources)
       if key == "type" then any = any or row.type == v
       elseif key == "status" then any = any or (STATUS_CLASSES[row.status] or {})[v] == true
       elseif key == "source" then
-        if sources[v] then any = any or row.source:lower() == v
-        else any = any or row.source:lower():find(v, 1, true) ~= nil end
+        local s = source_key(row.source)
+        if sources[v] then any = any or s == v
+        else any = any or s:find(v, 1, true) ~= nil end
       elseif key == "on" then any = any or on_value(row) == v
       end
     end
@@ -108,10 +136,29 @@ local function matches(row, filter, sources)
   return true
 end
 
--- The rows: lpm's add-ons, and plugins core found that lpm doesn't know (from an added
--- add-on directory, or copied in by hand), sorted by name. A plugin core found that lpm
--- has only as available (ours, from an add-on directory) is here: "added". Libraries
--- only with show_libraries, or when the filter asks for them (type:library).
+---------------------------------------------------------------------------------------------
+-- Rows
+
+-- "installed, on", "built in, off *", "added, off (user module)", "built in color": the
+-- status, and for a plugin that's here whether it's on (* when that takes a restart), for
+-- the color theme in use "in use"
+local function status_text(row)
+  local text = STATUS_TEXT[row.status] or row.status
+  if row.type ~= "plugin" then
+    return text .. " " .. row.type .. (row.type == "color" and on_value(row) == "on" and ", in use" or "")
+  end
+  if not is_present_plugin(row) then return text end
+  local enabled, by = core.plugin_enabled(row.id)
+  local loaded = package.loaded["plugins." .. row.id] ~= nil
+  text = text .. (enabled and ", on" or (by == "config" and ", off (user module)" or ", off"))
+  if enabled ~= loaded and by ~= "config" then text = text .. " *" end
+  return text
+end
+
+-- The rows: lpm's add-ons, and plugins and colors core finds that lpm doesn't know (from an
+-- added add-on directory, or copied in by hand), sorted by name. One core finds that lpm has
+-- only as available (ours, from an add-on directory) is here: "added". Libraries only with
+-- show_libraries, or when the filter asks for them (type:library).
 function PluginView:rebuild()
   local rows, seen = {}, {}
   local filter = parse_filter(self.filter)
@@ -119,18 +166,20 @@ function PluginView:rebuild()
   for _, v in ipairs(filter.keys.type or {}) do
     if v == "library" and not filter.keys.type.negated then want_libraries = true end
   end
-  local local_plugins = PluginManager.local_plugins()
+  local found = { plugin = PluginManager.local_plugins(), color = PluginManager.local_colors() }
   for id, addon in pairs(PluginManager.addons or {}) do
+    local type = addon.type or "plugin"
     if (want_libraries or PluginManager.shown_type(addon)) and addon.status ~= "incompatible" then
-      seen[id] = true
-      local here = addon.status == "available" and addon.type == "plugin" and local_plugins[id]
+      seen[type .. ":" .. id] = true
+      local on_disk = found[type] and found[type][id]
+      local here = addon.status == "available" and on_disk and not on_disk.builtin
       local source
       if here then source = "local"
       elseif addon.status == "core" or addon.status == "bundled" then source = "built in"
       else source = PluginManager.source_name(addon.repository) end
       table.insert(rows, {
         id = id,
-        type = addon.type or "plugin",
+        type = type,
         status = here and "local" or addon.status,
         version = addon.version and tostring(addon.version) or "",
         description = plain(addon.description or ""),
@@ -139,77 +188,197 @@ function PluginView:rebuild()
       })
     end
   end
-  for name, entry in pairs(local_plugins) do
-    if not seen[name] then
-      table.insert(rows, {
-        id = name,
-        type = "plugin",
-        status = "local",
-        version = "",
-        description = entry.dir and common.home_encode(entry.dir) or "",
-        source = "local",
-      })
+  for type, list in pairs(found) do
+    for name, entry in pairs(list) do
+      if not seen[type .. ":" .. name] then
+        table.insert(rows, {
+          id = name,
+          type = type,
+          status = entry.builtin and "core" or "local",
+          version = "",
+          description = entry.dir and common.home_encode(entry.dir) or "",
+          source = entry.builtin and "built in" or "local",
+        })
+      end
     end
   end
-  local sources = {}
-  for _, row in ipairs(rows) do sources[row.source:lower()] = true end
+  for _, row in ipairs(rows) do row.status_text = status_text(row) end
+
+  -- the sources: the repositories' in their order, then the others
+  local sources, names = {}, {}
+  local function add_source(name)
+    if name ~= "" and not names[source_key(name)] then
+      names[source_key(name)] = true
+      table.insert(sources, name)
+    end
+  end
+  for _, repo in ipairs(PluginManager.repositories or {}) do
+    add_source(PluginManager.source_name(PluginManager.repository_url(repo)))
+  end
+  local others = {}
+  for _, row in ipairs(rows) do if not names[source_key(row.source)] then others[row.source] = true end end
+  for _, name in ipairs({ "local", "built in" }) do
+    if others[name] then add_source(name) others[name] = nil end
+  end
+  local rest = {}
+  for name in pairs(others) do table.insert(rest, name) end
+  table.sort(rest)
+  for _, name in ipairs(rest) do add_source(name) end
+
   local shown = {}
   for _, row in ipairs(rows) do
-    if matches(row, filter, sources) then table.insert(shown, row) end
+    if matches(row, filter, names) then table.insert(shown, row) end
   end
-  table.sort(shown, function(a, b) return a.id < b.id end)
-  local selected_id = self.rows[self.selected] and self.rows[self.selected].id
+  table.sort(shown, function(a, b) return a.id < b.id or (a.id == b.id and a.type < b.type) end)
+  local selected = self.rows[self.selected]
+  self.all_rows = rows
   self.rows = shown
+  self.sources = sources
   self.selected = 1
   for i, row in ipairs(shown) do
-    if row.id == selected_id then self.selected = i end
+    if selected and row.id == selected.id and row.type == selected.type then self.selected = i end
   end
   self.generation = PluginManager.generation
-end
-
--- whether row is a plugin that's here (it can be turned on or off)
-local function is_present_plugin(row)
-  return row.type == "plugin" and row.status ~= "available"
-end
-
--- "on", "off", "off (user module)", with " *" when that takes a restart
-local function on_text(row)
-  if not is_present_plugin(row) then return "" end
-  local enabled, by = core.plugin_enabled(row.id)
-  local loaded = package.loaded["plugins." .. row.id] ~= nil
-  local text = enabled and "on" or (by == "config" and "off (user module)" or "off")
-  if enabled ~= loaded and by ~= "config" then text = text .. " *" end
-  return text
+  self.columns = nil
+  self.header = nil
 end
 
 function PluginView:update()
-  if self.generation ~= PluginManager.generation then self:rebuild() end
+  if self.generation ~= PluginManager.generation or self.color_theme ~= core.color_theme then
+    self.color_theme = core.color_theme
+    self:rebuild()
+  end
   PluginView.super.update(self)
 end
+
+---------------------------------------------------------------------------------------------
+-- Layout
 
 function PluginView:get_line_height()
   return style.font:get_height() + style.padding.y
 end
 
+local GROUPS = {
+  { key = "type", label = "Type", chips = {
+    { "plugin", "plugins" }, { "color", "colors" }, { "font", "fonts" }, { "library", "libraries" },
+    { "meta", "meta" } } },
+  { key = "status", label = "Status", chips = {
+    { "installed", "installed" }, { "available", "available" }, { "upgradable", "upgradable" } } },
+  { key = "on", label = "On", chips = { { "on", "on" }, { "off", "off" } } },
+  { key = "source", label = "Source" },
+}
+
+-- The header's layout (positions relative to the view): the filter line, then the chip
+-- groups flowing left to right, wrapping. Cached until the width, font, filter or rows change.
+function PluginView:layout_header()
+  local font, lh = style.font, self:get_line_height()
+  local cache_key = table.concat({ self.size.x, font:get_height(), self.filter }, "\0")
+  if self.header and self.header.cache_key == cache_key then return self.header end
+  local filter = parse_filter(self.filter)
+  local left, right = style.padding.x, self.size.x - style.padding.x
+  local gap, pad = style.padding.x, style.padding.x / 2
+  local x, y = left, style.padding.y / 2 + lh
+  local labels, chips = {}, {}
+  for _, group in ipairs(GROUPS) do
+    local list = group.chips
+    if group.key == "source" then
+      list = {}
+      for _, name in ipairs(self.sources) do table.insert(list, { source_key(name), name }) end
+    end
+    local values = filter.keys[group.key]
+    local active = {}
+    if values and not values.negated then
+      for _, v in ipairs(values) do active[v] = true end
+    end
+    local items = { { value = nil, label = "all", active = values == nil } }
+    for _, c in ipairs(list) do
+      table.insert(items, { value = c[1], label = c[2], active = active[c[1]] or false })
+    end
+    local label = group.label .. ":"
+    local lw = font:get_width(label) + pad
+    local first_w = font:get_width(items[1].label) + pad * 2
+    if x > left and x + lw + first_w > right then x, y = left, y + lh end
+    table.insert(labels, { text = label, x = x, y = y })
+    x = x + lw
+    for _, item in ipairs(items) do
+      local w = font:get_width(item.label) + pad * 2
+      if x + w > right and x > left then x, y = left + lw, y + lh end
+      item.key, item.x, item.y, item.w, item.h = group.key, x, y, w, lh
+      table.insert(chips, item)
+      x = x + w + pad / 2
+    end
+    x = x + gap * 2
+  end
+  self.header = {
+    cache_key = cache_key, labels = labels, chips = chips,
+    height = y + lh + style.padding.y / 2,
+  }
+  return self.header
+end
+
 function PluginView:get_header_height()
-  return self:get_line_height() * 3 + style.padding.y
+  return self:layout_header().height
 end
 
 function PluginView:get_scrollable_size()
   return self:get_header_height() + #self.rows * self:get_line_height() + style.padding.y
 end
 
+-- Column widths from the content (every row, filtered or not, so they don't move while
+-- filtering), each capped at a share of the width; the description takes the rest.
+local COLUMNS = {
+  { key = "id", cap = 0.3 },
+  { key = "status_text", cap = 0.3 },
+  { key = "version", cap = 0.07 }, -- a few have dates (20230616.094245): truncated
+  { key = "source", cap = 0.2 },
+}
+
+function PluginView:get_columns(width)
+  local font = style.font
+  local cache_key = width .. "\0" .. font:get_height()
+  if self.columns and self.columns.cache_key == cache_key then return self.columns end
+  local columns = { cache_key = cache_key }
+  local gap = style.padding.x * 2
+  for _, c in ipairs(COLUMNS) do
+    local longest = {}
+    for _, row in ipairs(self.all_rows) do
+      local text = row[c.key]
+      -- measuring each is slow: only the longest few by bytes (UTF-8 widths vary a little)
+      if #longest < 8 or #text > #longest[#longest] then
+        table.insert(longest, text)
+        table.sort(longest, function(a, b) return #a > #b end)
+        longest[9] = nil
+      end
+    end
+    local w = 0
+    for _, text in ipairs(longest) do w = math.max(w, font:get_width(text)) end
+    columns[c.key] = w > 0 and math.min(w + gap, math.floor(width * c.cap)) or 0
+  end
+  self.columns = columns
+  return columns
+end
+
 function PluginView:row_at(y)
+  if y < self.position.y + self:get_header_height() then return nil end
   local _, oy = self:get_content_offset()
   local i = math.floor((y - oy - self:get_header_height()) / self:get_line_height()) + 1
   return self.rows[i] and i or nil
 end
 
+function PluginView:chip_at(x, y)
+  local px, py = x - self.position.x, y - self.position.y
+  for _, chip in ipairs(self:layout_header().chips) do
+    if px >= chip.x and px < chip.x + chip.w and py >= chip.y and py < chip.y + chip.h then
+      return chip
+    end
+  end
+end
+
 function PluginView:scroll_to_selected()
-  local lh = self:get_line_height()
-  local top = self:get_header_height() + (self.selected - 1) * lh
-  if top < self.scroll.to.y + self:get_header_height() then
-    self.scroll.to.y = math.max(0, top - self:get_header_height())
+  local lh, hh = self:get_line_height(), self:get_header_height()
+  local top = hh + (self.selected - 1) * lh
+  if top < self.scroll.to.y + hh then
+    self.scroll.to.y = math.max(0, top - hh)
   elseif top + lh > self.scroll.to.y + self.size.y then
     self.scroll.to.y = top + lh - self.size.y
   end
@@ -226,22 +395,20 @@ function PluginView:get_page_size()
   return math.max(1, math.floor((self.size.y - self:get_header_height()) / self:get_line_height()))
 end
 
+---------------------------------------------------------------------------------------------
+-- Drawing
+
 function PluginView:draw()
   self:draw_background(style.background)
   local font, lh = style.font, self:get_line_height()
   local ox, oy = self:get_content_offset()
   local x0 = ox + style.padding.x
   local width = self.size.x - style.padding.x * 2
+  local header = self:layout_header()
+  local columns = self:get_columns(width)
 
   -- rows (under the header, which is drawn over them)
-  local columns = {
-    name = math.min(font:get_width("w") * 28, width * 0.3),
-    status = font:get_width("installed (no repository)  "),
-    on = font:get_width("off (user module) *  "),
-    version = font:get_width("00000.0.0  "),
-    source = font:get_width("lite-xl-plugins  "),
-  }
-  local y = oy + self:get_header_height()
+  local y = oy + header.height
   local first = math.max(1, math.floor((self.position.y - y) / lh) + 1)
   for i = first, #self.rows do
     local row = self.rows[i]
@@ -251,62 +418,66 @@ function PluginView:draw()
       renderer.draw_rect(self.position.x, ry, self.size.x, lh, style.line_highlight)
     end
     local x = x0
-    local name_color = row.status == "available" and style.text or style.accent
-    common.draw_text(font, name_color, common.truncate_text(font, row.id, columns.name - style.padding.x), "left", x, ry, columns.name, lh)
-    x = x + columns.name
-    local status = STATUS_TEXT[row.status] or row.status
-    if row.type ~= "plugin" then status = status .. " " .. row.type end
-    common.draw_text(font, style.dim, status, "left", x, ry, columns.status, lh)
-    x = x + columns.status
-    local on = on_text(row)
-    common.draw_text(font, on:find("^on") and style.good or style.dim, on, "left", x, ry, columns.on, lh)
-    x = x + columns.on
-    common.draw_text(font, style.dim, row.version, "left", x, ry, columns.version, lh)
-    x = x + columns.version
-    common.draw_text(font, style.dim, common.truncate_text(font, row.source, columns.source - style.padding.x), "left", x, ry, columns.source, lh)
-    x = x + columns.source
+    local function cell(text, color, w)
+      if w > 0 then
+        common.draw_text(font, color, common.truncate_text(font, text, w - style.padding.x), "left", x, ry, w, lh)
+      end
+      x = x + w
+    end
+    cell(row.id, row.status == "available" and style.text or style.accent, columns.id)
+    local on = on_value(row) == "on"
+    cell(row.status_text, on and style.good or style.dim, columns.status_text)
+    cell(row.version, style.dim, columns.version)
+    cell(row.source, style.dim, columns.source)
     local rest = x0 + width - x
     if rest > 0 then
       common.draw_text(font, style.dim, common.truncate_text(font, row.description, rest), "left", x, ry, rest, lh)
     end
   end
 
-  -- header: what's shown, the filter, and how to act
-  local hy = self.position.y
-  renderer.draw_rect(self.position.x, hy, self.size.x, self:get_header_height(), style.background)
+  -- header: the filter and what's shown, then the chips
+  local hx, hy = self.position.x, self.position.y
+  renderer.draw_rect(hx, hy, self.size.x, header.height, style.background)
+  local ty = hy + style.padding.y / 2
+  local x
+  if self.filter ~= "" then
+    x = common.draw_text(font, style.dim, "Filter: ", "left", hx + style.padding.x, ty, 0, lh)
+    x = common.draw_text(font, style.text, self.filter, "left", x, ty, 0, lh)
+  else
+    x = common.draw_text(font, style.dim, "Type to filter by name or description", "left", hx + style.padding.x, ty, 0, lh)
+  end
   local state
   if PluginManager.refreshing then state = "Listing add-ons..."
   elseif PluginManager.error then state = "lpm: " .. PluginManager.error
   elseif not PluginManager.addons then state = "Not listed yet"
-  else state = string.format("%d add-ons", #self.rows) end
-  local filter = self.filter ~= "" and ("Filter: " .. self.filter .. "   ") or "Type to filter   "
-  local x = common.draw_text(font, style.text, filter, "left", x0, hy + style.padding.y / 2, 0, lh)
-  common.draw_text(font, PluginManager.error and style.error or style.dim, state, "left", x, hy + style.padding.y / 2, 0, lh)
-  local sources = {}
-  for _, repo in ipairs(PluginManager.repositories or {}) do
-    table.insert(sources, PluginManager.source_name(PluginManager.repository_url(repo)))
+  else state = string.format("%d of %d", #self.rows, #self.all_rows) end
+  x = common.draw_text(font, PluginManager.error and style.error or style.dim, "   " .. state, "left", x, ty, 0, lh)
+  local hint = #PluginManager.pending > 0 and "Restart to apply the changes" or "Enter or right click: actions"
+  local hint_color = #PluginManager.pending > 0 and style.accent or style.dim
+  local hint_w = font:get_width(hint)
+  if x + style.padding.x * 2 + hint_w < hx + self.size.x - style.padding.x then
+    common.draw_text(font, hint_color, hint, "right", hx, ty, self.size.x - style.padding.x, lh)
   end
-  local configured = type(require("core.config").plugins.plugin_manager.repositories) == "table"
-  local sources_text = "Sources" .. (configured and " (from the config)" or "") .. ": "
-    .. (#sources > 0 and table.concat(sources, ", ") or "-")
-  common.draw_text(font, style.dim, common.truncate_text(font, sources_text, width), "left", x0, hy + style.padding.y / 2 + lh, 0, lh)
-  local hint = "Enter or right click: actions   * takes a restart   filter: type:color  status:installed  source:name  on:no"
-  if #PluginManager.pending > 0 then hint = "Restart to apply the changes   " .. hint end
-  common.draw_text(font, style.dim, common.truncate_text(font, hint, width), "left", x0, hy + style.padding.y / 2 + lh * 2, 0, lh)
-  renderer.draw_rect(self.position.x, hy + self:get_header_height() - 1, self.size.x, 1, style.divider)
+  for _, label in ipairs(header.labels) do
+    common.draw_text(font, style.dim, label.text, "left", hx + label.x, hy + label.y, 0, lh)
+  end
+  for _, chip in ipairs(header.chips) do
+    local cx, cy = hx + chip.x, hy + chip.y
+    local inset = math.floor(style.padding.y / 4)
+    if chip.active then
+      renderer.draw_rect(cx, cy + inset, chip.w, chip.h - inset * 2, style.selection)
+    elseif chip == self.hovered_chip then
+      renderer.draw_rect(cx, cy + inset, chip.w, chip.h - inset * 2, style.line_highlight)
+    end
+    common.draw_text(font, chip.active and style.accent or style.text, chip.label, "center", cx, cy, chip.w, chip.h)
+  end
+  renderer.draw_rect(hx, hy + header.height - 1, self.size.x, 1, style.divider)
 
   self:draw_scrollbar()
 end
 
-function PluginView:on_mouse_pressed(button, x, y, clicks)
-  if PluginView.super.on_mouse_pressed(self, button, x, y, clicks) then return true end
-  local i = self:row_at(y)
-  if i then
-    self:select(i)
-    if button == "left" and clicks == 2 then command.perform("plugin-manager:actions") end
-    return true
-  end
-end
+---------------------------------------------------------------------------------------------
+-- Input
 
 function PluginView:set_filter(text)
   self.filter = text
@@ -314,15 +485,59 @@ function PluginView:set_filter(text)
   self:select(1)
 end
 
----Adds a filter token (type:color...), replacing one of the same key.
-function PluginView:add_filter(token)
-  local key = token:match("^(%a+):")
+---Sets the filter's token for `key` to `values` (a list; nil or empty: none), keeping the
+---rest of the filter.
+function PluginView:set_filter_key(key, values)
   local kept = {}
   for t in self.filter:gmatch("%S+") do
-    if not key or not t:lower():find("^" .. key .. ":") then table.insert(kept, t) end
+    if not t:lower():find("^" .. key .. ":") then table.insert(kept, t) end
   end
-  table.insert(kept, token)
+  if values and #values > 0 then table.insert(kept, key .. ":" .. table.concat(values, ",")) end
   self:set_filter(table.concat(kept, " "))
+end
+
+-- A chip clicked: "all" clears its group; another adds or removes its value (replacing a
+-- negated token of the group).
+function PluginView:toggle_chip(chip)
+  if chip.value == nil then return self:set_filter_key(chip.key, nil) end
+  local current = parse_filter(self.filter).keys[chip.key]
+  local values = {}
+  if current and not current.negated then
+    for _, v in ipairs(current) do if v ~= chip.value then table.insert(values, v) end end
+  end
+  if not chip.active then table.insert(values, chip.value) end
+  self:set_filter_key(chip.key, values)
+end
+
+function PluginView:on_mouse_moved(x, y, ...)
+  if PluginView.super.on_mouse_moved(self, x, y, ...) then return true end
+  local chip = self:chip_at(x, y)
+  if chip ~= self.hovered_chip then
+    self.hovered_chip = chip
+    core.redraw = true
+  end
+  self.cursor = chip and "hand" or "arrow"
+end
+
+function PluginView:on_mouse_left()
+  PluginView.super.on_mouse_left(self)
+  if self.hovered_chip then self.hovered_chip = nil core.redraw = true end
+end
+
+function PluginView:on_mouse_pressed(button, x, y, clicks)
+  if PluginView.super.on_mouse_pressed(self, button, x, y, clicks) then return true end
+  local chip = button == "left" and self:chip_at(x, y)
+  if chip then
+    self:toggle_chip(chip)
+    self.hovered_chip = nil
+    return true
+  end
+  local i = self:row_at(y)
+  if i then
+    self:select(i)
+    if button == "left" and clicks == 2 then command.perform("plugin-manager:actions") end
+    return true
+  end
 end
 
 function PluginView:on_text_input(text)
@@ -351,20 +566,22 @@ function PluginView:actions()
     add("Uninstall", function() PluginManager.uninstall(row.id) end)
   end
   if #items == 0 then
-    table.insert(items, { text = row.status == "core" and "Built in: can only be turned off" or "Nothing to do", command = function() end, disabled = true })
+    local text = "Nothing to do"
+    if row.status == "core" or row.status == "bundled" then
+      text = row.type == "plugin" and "Built in: can only be turned off" or "Built in"
+    end
+    table.insert(items, { text = text, command = function() end, disabled = true })
   end
   -- filters from the row
   local ContextMenu = require "core.contextmenu"
   table.insert(items, ContextMenu.DIVIDER)
   local view = self
-  local function filter_item(text, token)
-    add(text, function() view:add_filter(token) end)
-  end
   if row.source ~= "" then
-    filter_item("Show Only From " .. row.source, "source:" .. (row.source:find("%s") and row.source:gsub("%s.*", "") or row.source))
+    add("Show Only From " .. row.source, function() view:set_filter_key("source", { source_key(row.source) }) end)
   end
-  filter_item("Show Only " .. row.type:gsub("^%l", string.upper) .. (row.type == "library" and "" or "s"), "type:" .. row.type)
-  filter_item("Show Only Installed", "status:here")
+  local type_name = row.type:gsub("^%l", string.upper) .. (row.type == "library" and "" or "s")
+  if row.type == "library" then type_name = "Libraries" end
+  add("Show Only " .. type_name, function() view:set_filter_key("type", { row.type }) end)
   if self.filter ~= "" then add("Clear Filter", function() view:set_filter("") end) end
   return items
 end
@@ -383,7 +600,7 @@ function PluginView.open()
 end
 
 local function contextmenu()
-  if require("core.config").plugins.contextmenu == false then return nil end
+  if config.plugins.contextmenu == false then return nil end
   local ok, menu = pcall(require, "plugins.contextmenu")
   return ok and menu or nil
 end
@@ -408,12 +625,10 @@ command.add(PluginView, {
 
 command.add(function() return core.active_view:is(PluginView) and core.active_view.filter ~= "", core.active_view end, {
   ["plugin-manager:delete-filter-character"] = function(v)
-    v.filter = v.filter:sub(1, (utf8.offset(v.filter, -1) or 1) - 1)
-    v:rebuild()
+    v:set_filter(v.filter:sub(1, (utf8.offset(v.filter, -1) or 1) - 1))
   end,
   ["plugin-manager:clear-filter"] = function(v)
-    v.filter = ""
-    v:rebuild()
+    v:set_filter("")
   end,
 })
 

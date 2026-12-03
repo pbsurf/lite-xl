@@ -7,7 +7,8 @@
 --
 -- The sources (lpm's repositories) are lpm's own list, which add-repository and
 -- remove-repository change, unless config.plugins.plugin_manager.repositories gives them:
--- then the list is made to match it at each refresh.
+-- then the list is made to match it at each refresh. lpm keeps its settings (the sources,
+-- what it installed) in USERDIR/lpm, apart from other user dirs' and the lpm command's.
 local core = require "core"
 local common = require "core.common"
 local config = require "core.config"
@@ -145,7 +146,10 @@ local function lpm_command(args)
     error("this lite-xl has no lpm of its own: set config.plugins.plugin_manager.lpm to an lpm executable", 0)
   end
   for _, arg in ipairs(args) do table.insert(cmd, arg) end
-  for _, arg in ipairs({ "--json", "--quiet", "--progress", "--assume-yes", "--userdir=" .. USERDIR }) do
+  -- lpm's settings (its repositories, what it installed) in the user dir, as what it
+  -- installs is: its default, ~/.config/lpm, is one for every user dir
+  for _, arg in ipairs({ "--json", "--quiet", "--progress", "--assume-yes", "--userdir=" .. USERDIR,
+                         "--configdir=" .. USERDIR .. PATHSEP .. "lpm" }) do
     table.insert(cmd, arg)
   end
   if lpm then -- lite-xl's own lpm adds these for itself
@@ -267,16 +271,41 @@ local function same_repository(wanted, url)
 end
 
 -- Makes lpm's repositories config.plugins.plugin_manager.repositories, in its order, if it's
--- set and they differ. `current` is `lpm repo list`'s. Returns the list now.
+-- set and they differ, keeping the repositories a configured one's manifest pulls in (its
+-- remotes, as lite-xl-plugins' lite-xl-lsp-servers). `current` is `lpm repo list`'s.
+-- Returns the list now.
 local function sync_repositories(current)
-  local wanted = config.plugins.plugin_manager.repositories
-  if type(wanted) ~= "table" then return current end
+  local configured = config.plugins.plugin_manager.repositories
+  if type(configured) ~= "table" then return current end
+  local wanted = {}
+  local function want(url)
+    for _, w in ipairs(wanted) do if same_repository(w, url) then return end end
+    table.insert(wanted, url)
+  end
+  for _, c in ipairs(configured) do
+    want(c)
+    for _, repo in ipairs(current) do
+      if same_repository(c, PluginManager.repository_url(repo)) then
+        for _, remote in ipairs(repo.remotes or {}) do want(remote) end
+      end
+    end
+  end
   local urls = {}
   for _, repo in ipairs(current) do table.insert(urls, PluginManager.repository_url(repo)) end
+  -- the same set, and the configured ones in their order (lpm places remotes itself)
   local matches = #urls == #wanted
-  for i = 1, math.min(#urls, #wanted) do
-    if not same_repository(wanted[i], urls[i]) then matches = false end
+  for _, w in ipairs(wanted) do
+    local found = false
+    for _, url in ipairs(urls) do if same_repository(w, url) then found = true end end
+    if not found then matches = false end
   end
+  local order = {}
+  for _, url in ipairs(urls) do
+    for i, c in ipairs(configured) do
+      if same_repository(c, url) then table.insert(order, i) break end
+    end
+  end
+  for i = 2, #order do if order[i] < order[i - 1] then matches = false end end
   if matches then return current end
   -- repo add puts each first: added last to first, they end up in order
   local to_add = {}
@@ -389,6 +418,29 @@ function PluginManager.local_plugins()
     plugins[name] = plugins[name] or { name = name, loaded = false }
   end
   return plugins
+end
+
+---The color themes found on disk, by name: { name, dir, builtin }. Searched as
+---require("colors.<name>") finds them: the data dir's, the added add-on directories', the
+---user dir's (a later one replaces an earlier one of the same name).
+function PluginManager.local_colors()
+  local colors = {}
+  local function scan(root, builtin)
+    local dir = root .. PATHSEP .. "colors"
+    for _, file in ipairs(system.list_dir(dir) or {}) do
+      local path = dir .. PATHSEP .. file
+      local name = file:match("^(.+)%.lua$")
+      if not name then
+        local info = system.get_file_info(path)
+        if info and info.type == "dir" and system.get_file_info(path .. PATHSEP .. "init.lua") then name = file end
+      end
+      if name then colors[name] = { name = name, dir = dir, builtin = builtin } end
+    end
+  end
+  scan(DATADIR, true)
+  for i = #core.addon_dirs, 1, -1 do scan(core.addon_dirs[i], false) end
+  scan(USERDIR, false)
+  return colors
 end
 
 local function offer_restart(message)
