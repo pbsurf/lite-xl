@@ -352,6 +352,46 @@ function TerminalView:get_name()
   return self.custom_name or self.terminal and self.terminal:name() or "Terminal"
 end
 function TerminalView:is_modified() return self.modified_since_last_focus end
+
+-- the program in the foreground (the shell's job), if it isn't the shell: on
+-- Linux, from /proc (the terminal's foreground process group); nil elsewhere
+local function foreground_program(pid)
+  local file = io.open("/proc/" .. pid .. "/stat")
+  local stat = file and file:read("a")
+  if file then file:close() end
+  local tpgid = stat and tonumber(stat:match("%)%s+%S+%s+%S+%s+%S+%s+%S+%s+%S+%s+(%-?%d+)"))
+  if not tpgid or tpgid <= 0 or tpgid == pid then return nil end
+  file = io.open("/proc/" .. tpgid .. "/comm")
+  local comm = file and file:read("l")
+  if file then file:close() end
+  return comm
+end
+
+-- the tab's tooltip: the program's own title if the tab was renamed, what's
+-- running in the foreground, the directory the shell is in, the profile, and
+-- how the program ended
+function TerminalView:get_tab_tooltip_info()
+  local t = {}
+  local term = self.terminal
+  if not term then return t end
+  local title = term:name()
+  if self.custom_name and title and title ~= self.custom_name then
+    table.insert(t, "\"" .. title .. "\"")
+  end
+  local code, signal = term:exited()
+  if code then
+    table.insert(t, signal >= 0 and ("killed by signal " .. signal)
+      or code >= 0 and ("exited with " .. code) or "exited")
+  else
+    local pid = term:pid()
+    local program = pid and PLATFORM == "Linux" and foreground_program(pid)
+    if program then table.insert(t, "running " .. program) end
+    local cwd = self:get_cwd()
+    if cwd then table.insert(t, "in " .. common.home_encode(cwd)) end
+  end
+  if self.options.profile then table.insert(t, self.options.profile .. " profile") end
+  return t
+end
 function TerminalView:supports_text_input() return true end
 
 -- the workspace plugin reopens a terminal tab (as a new shell) with its profile and
@@ -1587,11 +1627,7 @@ core.status_view:add_item({
   get_item = function()
     local dv = core.active_view
     local x, y = dv.terminal:size()
-    return {
-      style.text, style.font, (dv.terminal:name() or dv.options.shell),
-      style.dim, style.font, core.status_view.separator2,
-      style.text, style.font, x .. "x" .. y
-    }
+    return { style.text, style.font, x .. "x" .. y }
   end
 })
 
