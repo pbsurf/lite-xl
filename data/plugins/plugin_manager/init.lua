@@ -88,24 +88,6 @@ local function lpm_command(args, userdir)
   return cmd
 end
 
--- Reads a stream of `proc` until it ends, waiting for it without polling where the
--- platform can watch it. `on_data` gets each chunk.
-local function read_stream(proc, stream, on_data)
-  local read = stream == process.STREAM_STDOUT and proc.read_stdout or proc.read_stderr
-  local watched
-  while true do
-    local s = read(proc, 65536)
-    if not s then break end
-    if s == "" then
-      watched = watched or proc:watch_source(stream)
-      if watched then core.wait_for(core.watch_readable(watched), 1) else coroutine.yield(0.05) end
-    else
-      on_data(s)
-    end
-  end
-  if watched then core.unwatch_readable(watched) end
-end
-
 ---Runs lpm with `args` (in a core thread), showing `label` as a task with lpm's progress,
 ---for `userdir` (default: USERDIR). Returns lpm's JSON output, decoded, or nil and the error.
 ---@param args string[]
@@ -118,12 +100,9 @@ function PluginManager.run(args, label, userdir)
   busy = true
   local task = core.add_task(label)
   local ok, result, err = pcall(function()
-    local cmd = lpm_command(args, userdir)
-    local started, proc = pcall(process.start, cmd)
-    if not started then return nil, "can't run lpm: " .. tostring(proc) end
     local out, pending = {}, ""
     -- stdout: {"progress": ...} lines while working, then the result
-    read_stream(proc, process.STREAM_STDOUT, function(s)
+    local code, _, errors = process.run(lpm_command(args, userdir), { on_stdout = function(s)
       pending = pending .. s
       while true do
         local line, rest = pending:match("^([^\n]*)\n(.*)$")
@@ -138,15 +117,12 @@ function PluginManager.run(args, label, userdir)
           table.insert(out, line)
         end
       end
-    end)
+    end })
+    if not code then return nil, errors end
     table.insert(out, pending)
-    local errors = {}
-    read_stream(proc, process.STREAM_STDERR, function(s) table.insert(errors, s) end)
-    while proc:running() do coroutine.yield(0.02) end
-    local code = proc:returncode()
     local text = table.concat(out, "\n")
     if code ~= 0 then
-      local message = table.concat(errors):gsub("%s+$", "")
+      local message = errors:gsub("%s+$", "")
       local decoded_ok, decoded = pcall(decode, message)
       if decoded_ok and type(decoded) == "table" and decoded.error then message = tostring(decoded.error) end
       if message == "" then message = "lpm failed (exit code " .. tostring(code) .. ")" end

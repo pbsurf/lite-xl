@@ -85,13 +85,10 @@ local function download_dictionary()
   for _, name in ipairs(DICTIONARY_FILES) do
     local dest = dir .. PATHSEP .. name
     local part = dest .. ".part"
-    local ok, proc = pcall(process.start, { "curl", "-fsSL", "--retry", "2", "-o", part, DICTIONARY_URL .. name })
-    if not ok then return nil, "can't run curl: " .. tostring(proc) end
-    while proc:running() do coroutine.yield(0.1) end
-    if proc:returncode() ~= 0 then
-      local err = proc:read_stderr(4096) or ""
+    local code, _, err = process.run({ "curl", "-fsSL", "--retry", "2", "-o", part, DICTIONARY_URL .. name })
+    if code ~= 0 then
       os.remove(part)
-      return nil, string.format("curl failed for %s (%d): %s", name, proc:returncode(), err:gsub("%s+$", ""))
+      return nil, string.format("curl failed for %s (%s): %s", name, code or "not run", err:gsub("%s+$", ""))
     end
     local info = system.get_file_info(part)
     if not info or info.size == 0 then
@@ -124,9 +121,9 @@ local function offer_dictionary(on_ready)
       return
     end
     core.add_thread(function()
-      local task = core.add_task and core.add_task("Downloading the en_US dictionary")
+      local task = core.add_task("Downloading the en_US dictionary")
       local ok, err = download_dictionary()
-      if task then task:done() end
+      task:done()
       offering = false
       if not ok then
         core.error("Spell check: can't download the dictionary: %s", err)

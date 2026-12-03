@@ -134,21 +134,8 @@ end
 -- through a shell (io.popen), whose quoting and redirections differ between
 -- systems.
 local function run_command(args)
-  local ok, proc = pcall(process.start, args, { stderr = process.REDIRECT_DISCARD })
-  if not ok then return end
-  local out = {}
-  while true do
-    local s = proc:read_stdout(65536)
-    if not s then break end
-    if s == "" then
-      local source = proc:watch_source(process.STREAM_STDOUT)
-      if not source then break end
-      core.wait_for(core.watch_readable(source))
-    else
-      table.insert(out, s)
-    end
-  end
-  return proc:wait(1) == 0 and table.concat(out) or nil
+  local code, out = process.run(args, { stderr = process.REDIRECT_DISCARD })
+  return code == 0 and out or nil
 end
 
 

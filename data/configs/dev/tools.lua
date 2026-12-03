@@ -65,19 +65,10 @@ end
 
 -- Runs a command to its end (in a core thread): true, or nil and its error output.
 local function run(cmd)
-  local ok, proc = pcall(process.start, cmd)
-  if not ok then return nil, "can't run " .. cmd[1] .. ": " .. tostring(proc) end
-  local err = {}
-  while proc:running() do
-    local s = proc:read_stderr(4096)
-    if s and s ~= "" then table.insert(err, s) end
-    coroutine.yield(0.1)
-  end
-  table.insert(err, proc:read_stderr(4096) or "")
-  if proc:returncode() ~= 0 then
-    return nil, (table.concat(err):gsub("%s+$", "")) .. " (" .. cmd[1] .. " exit code " .. tostring(proc:returncode()) .. ")"
-  end
-  return true
+  local code, _, err = process.run(cmd)
+  if code == 0 then return true end
+  err = err:gsub("%s+$", "")
+  return nil, code and (err .. " (" .. cmd[1] .. " exit code " .. code .. ")") or err
 end
 
 -- Downloads and unpacks `name` into tools/<name> (in a core thread): its path, or nil and

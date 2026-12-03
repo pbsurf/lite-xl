@@ -49,4 +49,59 @@ function process.start(command, options)
   return old_start(command, options)
 end
 
+---Runs `command` to its end, in a core thread, without blocking the editor: it waits for
+---the output (both streams as they come, so that neither fills up and blocks the
+---program), not polling where the platform can watch them. `options`: process.start's,
+---and `on_stdout(chunk)` to take the output as it comes (it isn't returned then).
+---@param command table|string
+---@param options? process.options|{ on_stdout: fun(chunk: string) }
+---@return integer? code the exit code; nil if it couldn't start (stderr says why)
+---@return string stdout
+---@return string stderr
+function process.run(command, options)
+  local core = require "core"
+  local ok, proc = pcall(process.start, command, options)
+  if not ok then
+    return nil, "", "can't run " .. tostring(type(command) == "table" and command[1] or command) .. ": " .. tostring(proc)
+  end
+  local out, err = {}, {}
+  local on_stdout = options and options.on_stdout or function(s) table.insert(out, s) end
+  -- only a stream's own pipe is read (discarded, the parent's or the other's: reading it
+  -- would fail, and a failed read terminates the process)
+  local function piped(name, id) return not options or options[name] == nil or options[name] == id end
+  local streams = {
+    { id = process.STREAM_STDOUT, read = proc.read_stdout, take = on_stdout,
+      closed = not piped("stdout", process.STREAM_STDOUT) },
+    { id = process.STREAM_STDERR, read = proc.read_stderr, take = function(s) table.insert(err, s) end,
+      closed = not piped("stderr", process.STREAM_STDERR) },
+  }
+  while not (streams[1].closed and streams[2].closed) do
+    local got, waiting, unwatchable = false, {}, false
+    for _, stream in ipairs(streams) do
+      if not stream.closed then
+        local s = stream.read(proc, 65536)
+        if not s then
+          stream.closed = true
+        elseif s ~= "" then
+          stream.take(s)
+          got = true
+        else
+          stream.source = stream.source or proc:watch_source(stream.id)
+          if stream.source then table.insert(waiting, core.watch_readable(stream.source))
+          else unwatchable = true end
+        end
+      end
+    end
+    -- nothing yet: until either has some (or ends)
+    if not got and #waiting + (unwatchable and 1 or 0) > 0 then
+      if unwatchable then coroutine.yield(0.05) else core.wait_for(waiting) end
+    end
+  end
+  for _, stream in ipairs(streams) do
+    if stream.source then core.unwatch_readable(stream.source) end
+  end
+  while proc:running() do coroutine.yield(0.01) end
+  return proc:returncode(), table.concat(out), table.concat(err)
+end
+
 return process
