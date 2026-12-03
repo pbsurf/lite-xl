@@ -1383,7 +1383,7 @@ local fallback_addon_dirs = {}
 ---(core.set_plugin_enabled(name, true)). lite-xl adds its own (DATADIR/addons, the add-ons
 ---a package ships) opt-in before the user module runs (which can then require them, as a
 ---color theme), as a `fallback`: after every other add-on directory, added before or
----after it, so those the user module adds come first.
+---after it, so those the user module adds come first (but before the data directory).
 ---@param dir string
 ---@param options? { opt_in: boolean?, fallback: boolean? }
 ---@return boolean added false if it isn't a directory
@@ -1402,27 +1402,25 @@ function core.add_addon_dir(dir, options)
     dir .. '/?/init.' .. ARCH .. "." .. suffix .. ";" ..
     dir .. '/?.' .. suffix .. ";" ..
     dir .. '/?/init.' .. suffix .. ";"
-  if fallback then
-    -- last, after the data directory's entries
-    fallback_addon_dirs[dir] = true
-    table.insert(core.addon_dirs, dir)
-    package.path = package.path:gsub(";?$", ";") .. entries
-    package.cpath = package.cpath:gsub(";?$", ";") .. centries
-    return true
-  end
-  -- before the fallback ones in the list (which load_plugins reads last to first: a dir
-  -- added before another wins), and before the data directory's entries in the paths
+  -- in the list (which load_plugins reads last to first: a dir added before another
+  -- wins) a fallback one goes last, another before the fallback ones; in the paths, the
+  -- same, all before the data directory's entries (so that require finds what
+  -- load_plugins loads: an added directory's plugin replaces the data directory's)
   local at = #core.addon_dirs + 1
-  for i, d in ipairs(core.addon_dirs) do
-    if fallback_addon_dirs[d] then at = i break end
+  if not fallback then
+    for i, d in ipairs(core.addon_dirs) do
+      if fallback_addon_dirs[d] then at = i break end
+    end
   end
+  local next_dir = core.addon_dirs[at] or DATADIR
+  fallback_addon_dirs[dir] = fallback or nil
   table.insert(core.addon_dirs, at, dir)
   local function insert(path, before, new)
     local i = path:find(before, 1, true)
     return i and (path:sub(1, i - 1) .. new .. path:sub(i)) or (path .. new)
   end
-  package.path = insert(package.path, DATADIR .. '/?/init.lua;', entries)
-  package.cpath = insert(package.cpath, DATADIR .. '/?.' .. ARCH .. "." .. suffix .. ";", centries)
+  package.path = insert(package.path, next_dir .. '/?/init.lua;', entries)
+  package.cpath = insert(package.cpath, next_dir .. '/?.' .. ARCH .. "." .. suffix .. ";", centries)
   return true
 end
 
