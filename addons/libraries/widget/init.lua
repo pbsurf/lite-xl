@@ -1200,9 +1200,7 @@ end
 ---any neccesary changes in sizes, padding, etc...
 ---@param new_scale number
 ---@param prev_scale number
-function Widget:on_scale_change(new_scale, prev_scale)
-  -- (fonts follow the scale by themselves: the renderer draws them scaled)
-end
+function Widget:on_scale_change(new_scale, prev_scale) end
 
 ---Registers a new animation to be ran on the update cycle.
 ---@param target? table If nil assumes properties belong to widget it self.

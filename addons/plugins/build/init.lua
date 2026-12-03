@@ -702,9 +702,6 @@ core.status_view:add_item({
   position = status_position(),
   get_item = function()
     local target = build.targets[build.state.target]
-    if status_icon_font:get_size() ~= style.icon_font:get_size() then
-      status_icon_font:set_size(style.icon_font:get_size())
-    end
     return {
       style.text, status_icon_font, "&", style.font, " ",
       (target.name or "default") .. (get_arguments_text() ~= "" and "*" or "")

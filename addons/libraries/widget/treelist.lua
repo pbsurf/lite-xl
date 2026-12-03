@@ -226,13 +226,6 @@ function TreeList:set_icon_font(font)
   self.icon_font = font
 end
 
----Keep the icon font size updated to match current scale.
-function TreeList:on_scale_change()
-  if self.icon_font then
-    self.icon_font:set_size(style.icon_font:get_size())
-  end
-end
-
 function TreeList:on_mouse_moved(px, py, ...)
   if TreeList.super.on_mouse_moved(self, px, py, ...) then
     self.hovered_item = nil

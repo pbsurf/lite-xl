@@ -549,14 +549,13 @@ function TerminalView:new(options)
   options.profile = profile.name
   options.name = nil
   self.options = options
-  -- with letter spacing, draw with a copy of the font, kept at its size in update
-  self.base_font = self.options.font
+  -- with letter spacing, draw with a copy of the font (a copy of a zoomable font, as
+  -- the code font, is zoomable too)
   if self.options.letter_spacing ~= 0 then
-    self.options.font = self.base_font:copy(self.base_font:get_size())
+    self.options.font = self.options.font:copy(self.options.font:get_size())
     self.options.font:set_letter_spacing(self.options.letter_spacing)
   end
-  -- each view resizes its bold font to match its font, and views can have different
-  -- fonts (options.font), so each needs its own copy
+  -- at its font's size and letter spacing: views can have different fonts (options.font)
   self.options.bold_font = self.options.bold_font:copy(self.options.font:get_size())
   self.options.bold_font:set_letter_spacing(self.options.letter_spacing)
   self.options.environment = common.merge(options.environment, {})
@@ -680,13 +679,6 @@ end
 
 
 function TerminalView:update()
-  if self.options.font ~= self.base_font and self.options.font:get_size() ~= self.base_font:get_size() then
-    self.options.font:set_size(self.base_font:get_size())
-  end
-  -- also catches a font resized before the first update
-  if self.options.bold_font:get_size() ~= self.options.font:get_size() then
-    self.options.bold_font:set_size(self.options.font:get_size())
-  end
   -- not while hidden (a collapsed panel): shrunk to a line, a terminal would push
   -- what's on screen to the scrollback, and it doesn't come back
   if self.size.x > 0 and self.size.y > 0 and ((self.last_font_size and self.last_font_size ~= self.options.font:get_pixel_size()) or not self.terminal or self.last_size.x ~= self.size.x or self.last_size.y ~= self.size.y) then

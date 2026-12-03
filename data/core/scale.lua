@@ -6,13 +6,14 @@
 -- Font sizes are unscaled: the renderer draws every font at its size times SCALE
 -- (renderer.set_font_scale), and the zoomable ones, the editor fonts (style.code_font,
 -- style.syntax_fonts and copies of them), also times the font zoom.
--- Every number in style, and style.padding's x and y, is a size in pixels: they're
--- rescaled with SCALE, from their unscaled values, so that sizes the user module or a
--- plugin adds follow it too.
+-- Every number in style, style.padding's x and y, and config.mouse_wheel_scroll are
+-- sizes in pixels: they're rescaled with SCALE, from their unscaled values, so that
+-- sizes the user module or a plugin adds follow it too.
 --
 -- The commands, keys and status bar items are the scale plugin's.
 local common = require "core.common"
 local style = require "core.style"
+local config = require "core.config"
 
 local scale = {}
 
@@ -21,17 +22,7 @@ local startup_scale = SCALE
 -- the config.scale last applied (so that a reload applies only a change)
 local applied_config_scale
 
--- functions called after a change of SCALE, with the new and the old one
-local callbacks = {}
-
----Calls fn(new_scale, old_scale) after each change of SCALE. (A View gets its
----on_scale_change in its next update.)
----@param fn fun(new_scale: number, old_scale: number)
-function scale.on_scale_change(fn)
-  table.insert(callbacks, fn)
-end
-
--- The sizes in style: the tables holding them and their keys
+-- The sizes in style, and config's in pixels: the tables holding them and their keys
 local function each_style_size(fn)
   for key, value in pairs(style) do
     if type(value) == "number" then fn(style, key) end
@@ -41,6 +32,7 @@ local function each_style_size(fn)
       if type(style.padding[key]) == "number" then fn(style.padding, key) end
     end
   end
+  if type(config.mouse_wheel_scroll) == "number" then fn(config, "mouse_wheel_scroll") end
 end
 
 -- per table of sizes, per key: { unscaled size, the pixel size last set }
@@ -100,7 +92,6 @@ function scale.set(new_scale)
     renderer.set_font_scale(new_scale)
     rescale_style(new_scale, old_scale)
   end)
-  for _, fn in ipairs(callbacks) do fn(new_scale, old_scale) end
 end
 
 ---@return number

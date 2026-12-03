@@ -429,8 +429,6 @@ function common.italic_font(font)
   if not italic then
     italic = font:copy(font:get_size(), { italic = true })
     italic_fonts[font] = italic
-  elseif italic:get_size() ~= font:get_size() then -- resized since (zoom)
-    italic:set_size(font:get_size())
   end
   return italic
 end
