@@ -1,8 +1,9 @@
 -- The plugin manager's list (plugin-manager:show): the add-ons lpm knows and the plugins and
 -- color themes core finds, one row each, with what can be done to them in a menu (Enter, or
--- a right click). The header's chips filter the list (Type, Status, On, Source: click one
--- to add or remove it, "all" to clear its group). Typing filters too: words match names and
--- descriptions, and the chips' tokens can be typed:
+-- a right click). The header's buttons filter the list, each with a menu of its values
+-- (Type, Status, On, Tested: one value or all; Source: any of them, the menu staying open
+-- while they're ticked). Typing filters too: words match names and descriptions, and the
+-- buttons' tokens can be typed:
 --   type:plugin|color|font|library|meta   status:installed|available|upgradable|builtin|added
 --   on:on|off   tested:yes|no              source:<name>
 -- keep rows with that (several values: any of them, as type:plugin,color; ! before the
@@ -17,7 +18,61 @@ local config = require "core.config"
 local keymap = require "core.keymap"
 local style = require "core.style"
 local View = require "core.view"
+local ContextMenu = require "core.contextmenu"
+local RootView = require "core.rootview"
 local PluginManager = require "plugins.plugin_manager"
+
+-- The filter buttons' menu: core's, but an item with `keep_open` (a value ticked in a group
+-- taking several) leaves it open, its items remade.
+local Dropdown = ContextMenu:extend()
+
+function Dropdown:new()
+  Dropdown.super.new(self)
+  self:register(nil, function() return self.make_items and self.make_items() end)
+end
+
+function Dropdown:refresh()
+  local selected = self.selected
+  self:show(self.position.x, self.position.y)
+  self.selected, self.height = selected, self.items and self.items.height or 0
+end
+
+function Dropdown:on_mouse_pressed(button, px, py, clicks)
+  if not self.show_context_menu then return false end
+  local selected = button == "left" and self:get_item_selected()
+  if selected and selected.keep_open and not selected.disabled then
+    self:on_selected(selected)
+    self:refresh()
+    return true
+  end
+  return Dropdown.super.on_mouse_pressed(self, button, px, py, clicks)
+end
+
+function Dropdown:call_selected_item()
+  local selected = self:get_item_selected()
+  if selected and selected.keep_open and not selected.disabled then
+    self:on_selected(selected)
+    self:refresh()
+    return
+  end
+  Dropdown.super.call_selected_item(self)
+end
+
+local dropdown = Dropdown()
+
+local root_view_mouse_moved, root_view_update, root_view_draw = RootView.on_mouse_moved, RootView.update, RootView.draw
+function RootView:on_mouse_moved(...)
+  if dropdown:on_mouse_moved(...) then return end
+  root_view_mouse_moved(self, ...)
+end
+function RootView:update(...)
+  root_view_update(self, ...)
+  dropdown:update()
+end
+function RootView:draw(...)
+  dropdown:draw() -- queued (defer_draw) before the root view draws, which draws the queue
+  root_view_draw(self, ...)
+end
 
 local PluginView = View:extend()
 
@@ -275,62 +330,66 @@ function PluginView:get_line_height()
   return style.font:get_height() + style.padding.y
 end
 
+-- The filter's groups: their tokens' key, label and values ({ value, label }); a group
+-- with `multiple` takes several values (any of them matches), the others one.
 local GROUPS = {
-  { key = "type", label = "Type", chips = {
+  { key = "type", label = "Type", values = {
     { "plugin", "plugins" }, { "color", "colors" }, { "font", "fonts" }, { "library", "libraries" },
     { "meta", "meta" } } },
-  { key = "status", label = "Status", chips = {
-    { "installed", "installed" }, { "available", "available" }, { "upgradable", "upgradable" } } },
-  { key = "on", label = "On", chips = { { "on", "on" }, { "off", "off" } } },
-  { key = "tested", label = "Tested", chips = { { "yes", "yes" }, { "no", "no" } } },
-  { key = "source", label = "Source" },
+  { key = "status", label = "Status", values = {
+    { "installed", "installed" }, { "builtin", "built in" }, { "added", "added" },
+    { "available", "available" }, { "upgradable", "upgradable" } } },
+  { key = "on", label = "On", values = { { "on", "on" }, { "off", "off" } } },
+  { key = "tested", label = "Tested", values = { { "yes", "yes" }, { "no", "no" } } },
+  { key = "source", label = "Source", multiple = true },
 }
 
--- The header's layout (positions relative to the view): the filter line, then the chip
--- groups flowing left to right, wrapping. Cached until the width, font, filter or rows change.
+function PluginView:group_values(group)
+  if group.key ~= "source" then return group.values end
+  local values = {}
+  for _, name in ipairs(self.sources) do table.insert(values, { source_key(name), name }) end
+  return values
+end
+
+-- A group's button text: "Type: colors", "Source: lite-xl, local", "Type: not color"
+function PluginView:button_text(group, values)
+  if not values then return group.label .. ": all" end
+  local labels = {}
+  for _, v in ipairs(values) do
+    local label = v
+    for _, gv in ipairs(self:group_values(group)) do if gv[1] == v then label = gv[2] end end
+    table.insert(labels, label)
+  end
+  return group.label .. ": " .. (values.negated and "not " or "") .. table.concat(labels, ", ")
+end
+
+-- The header's layout (positions relative to the view): the filter line, then a button per
+-- group, wrapping (a whole button at a time). Cached until the width, font, filter or rows
+-- change.
 function PluginView:layout_header()
   local font, lh = style.font, self:get_line_height()
   local cache_key = table.concat({ self.size.x, font:get_height(), self.filter }, "\0")
   if self.header and self.header.cache_key == cache_key then return self.header end
   local filter = parse_filter(self.filter)
   local left, right = style.padding.x, self.size.x - style.padding.x
-  local gap, pad = style.padding.x, style.padding.x / 2
+  local pad = style.padding.x / 2
+  local arrow_w = style.icon_font:get_width("-")
+  local max_text = font:get_width("Source: lite-xl-plugin-manager, local")
   local x, y = left, style.padding.y / 2 + lh
-  local labels, chips = {}, {}
+  local buttons = {}
   for _, group in ipairs(GROUPS) do
-    local list = group.chips
-    if group.key == "source" then
-      list = {}
-      for _, name in ipairs(self.sources) do table.insert(list, { source_key(name), name }) end
-    end
     local values = filter.keys[group.key]
-    local active = {}
-    if values and not values.negated then
-      for _, v in ipairs(values) do active[v] = true end
-    end
-    local items = { { value = nil, label = "all", active = values == nil } }
-    for _, c in ipairs(list) do
-      table.insert(items, { value = c[1], label = c[2], active = active[c[1]] or false })
-    end
-    local label = group.label .. ":"
-    local lw = font:get_width(label) + pad
-    local first_w = font:get_width(items[1].label) + pad * 2
-    if x > left and x + lw + first_w > right then x, y = left, y + lh end
-    table.insert(labels, { text = label, x = x, y = y })
-    x = x + lw
-    for _, item in ipairs(items) do
-      local w = font:get_width(item.label) + pad * 2
-      if x + w > right and x > left then x, y = left + lw, y + lh end
-      item.key, item.x, item.y, item.w, item.h = group.key, x, y, w, lh
-      table.insert(chips, item)
-      x = x + w + pad / 2
-    end
-    x = x + gap * 2
+    local text = self:button_text(group, values)
+    local text_w = math.min(font:get_width(text), max_text)
+    local w = pad + text_w + pad + arrow_w + pad
+    if x > left and x + w > right then x, y = left, y + lh end
+    table.insert(buttons, {
+      group = group, text = text, text_w = text_w, active = values ~= nil,
+      x = x, y = y, w = w, h = lh,
+    })
+    x = x + w + pad
   end
-  self.header = {
-    cache_key = cache_key, labels = labels, chips = chips,
-    height = y + lh + style.padding.y / 2,
-  }
+  self.header = { cache_key = cache_key, buttons = buttons, height = y + lh + style.padding.y / 2 }
   return self.header
 end
 
@@ -383,11 +442,11 @@ function PluginView:row_at(y)
   return self.rows[i] and i or nil
 end
 
-function PluginView:chip_at(x, y)
+function PluginView:button_at(x, y)
   local px, py = x - self.position.x, y - self.position.y
-  for _, chip in ipairs(self:layout_header().chips) do
-    if px >= chip.x and px < chip.x + chip.w and py >= chip.y and py < chip.y + chip.h then
-      return chip
+  for _, button in ipairs(self:layout_header().buttons) do
+    if px >= button.x and px < button.x + button.w and py >= button.y and py < button.y + button.h then
+      return button
     end
   end
 end
@@ -455,7 +514,7 @@ function PluginView:draw()
     end
   end
 
-  -- header: the filter and what's shown, then the chips
+  -- header: the filter and what's shown, then the filter buttons
   local hx, hy = self.position.x, self.position.y
   renderer.draw_rect(hx, hy, self.size.x, header.height, style.background)
   local ty = hy + style.padding.y / 2
@@ -478,18 +537,24 @@ function PluginView:draw()
   if x + style.padding.x * 2 + hint_w < hx + self.size.x - style.padding.x then
     common.draw_text(font, hint_color, hint, "right", hx, ty, self.size.x - style.padding.x, lh)
   end
-  for _, label in ipairs(header.labels) do
-    common.draw_text(font, style.dim, label.text, "left", hx + label.x, hy + label.y, 0, lh)
-  end
-  for _, chip in ipairs(header.chips) do
-    local cx, cy = hx + chip.x, hy + chip.y
-    local inset = math.floor(style.padding.y / 4)
-    if chip.active then
-      renderer.draw_rect(cx, cy + inset, chip.w, chip.h - inset * 2, style.selection)
-    elseif chip == self.hovered_chip then
-      renderer.draw_rect(cx, cy + inset, chip.w, chip.h - inset * 2, style.line_highlight)
+  local inset = math.floor(style.padding.y / 4)
+  local pad = style.padding.x / 2
+  for _, button in ipairs(header.buttons) do
+    local bx, by = hx + button.x, hy + button.y
+    local open = self.open_button and self.open_button.group == button.group and dropdown.show_context_menu
+    local bg = (button.active or open) and style.selection
+      or (button.group == self.hovered_group and style.line_highlight) or style.background
+    renderer.draw_rect(bx, by + inset, button.w, button.h - inset * 2, bg)
+    if not button.active and not open then -- an outline, so it reads as a button
+      local c = style.divider
+      renderer.draw_rect(bx, by + inset, button.w, 1, c)
+      renderer.draw_rect(bx, by + button.h - inset - 1, button.w, 1, c)
+      renderer.draw_rect(bx, by + inset, 1, button.h - inset * 2, c)
+      renderer.draw_rect(bx + button.w - 1, by + inset, 1, button.h - inset * 2, c)
     end
-    common.draw_text(font, chip.active and style.accent or style.text, chip.label, "center", cx, cy, chip.w, chip.h)
+    local color = button.active and style.accent or style.text
+    common.draw_text(font, color, common.truncate_text(font, button.text, button.text_w), "left", bx + pad, by, 0, button.h)
+    common.draw_text(style.icon_font, color, "-", "right", bx, by, button.w - pad, button.h)
   end
   renderer.draw_rect(hx, hy + header.height - 1, self.size.x, 1, style.divider)
 
@@ -516,40 +581,70 @@ function PluginView:set_filter_key(key, values)
   self:set_filter(table.concat(kept, " "))
 end
 
--- A chip clicked: "all" clears its group; another adds or removes its value (replacing a
--- negated token of the group).
-function PluginView:toggle_chip(chip)
-  if chip.value == nil then return self:set_filter_key(chip.key, nil) end
-  local current = parse_filter(self.filter).keys[chip.key]
-  local values = {}
+-- A group's value chosen in its menu: one value replaces the group's filter, or, in a
+-- group with several (Source), is added or removed; nil (all) clears it.
+function PluginView:choose(group, value)
+  if value == nil then return self:set_filter_key(group.key, nil) end
+  if not group.multiple then return self:set_filter_key(group.key, { value }) end
+  local current = parse_filter(self.filter).keys[group.key]
+  local values, had = {}, false
   if current and not current.negated then
-    for _, v in ipairs(current) do if v ~= chip.value then table.insert(values, v) end end
+    for _, v in ipairs(current) do
+      if v == value then had = true else table.insert(values, v) end
+    end
   end
-  if not chip.active then table.insert(values, chip.value) end
-  self:set_filter_key(chip.key, values)
+  if not had then table.insert(values, value) end
+  self:set_filter_key(group.key, values)
+end
+
+-- The menu of a group's values, below its button.
+function PluginView:open_menu(button)
+  local view, group = self, button.group
+  self.open_button = button
+  dropdown.make_items = function()
+    local current = parse_filter(view.filter).keys[group.key]
+    local active = {}
+    if current and not current.negated then for _, v in ipairs(current) do active[v] = true end end
+    local items = {
+      { text = "all", active = current == nil, keep_open = false,
+        command = function() view:choose(group, nil) end },
+      ContextMenu.DIVIDER,
+    }
+    for _, gv in ipairs(view:group_values(group)) do
+      table.insert(items, {
+        text = gv[2],
+        active = active[gv[1]] or false,
+        info = group.multiple and (active[gv[1]] and "[x]" or "[ ]") or "",
+        keep_open = group.multiple,
+        command = function() view:choose(group, gv[1]) end,
+      })
+    end
+    return items
+  end
+  dropdown:show(self.position.x + button.x, self.position.y + button.y + button.h)
 end
 
 function PluginView:on_mouse_moved(x, y, ...)
   if PluginView.super.on_mouse_moved(self, x, y, ...) then return true end
-  local chip = self:chip_at(x, y)
-  if chip ~= self.hovered_chip then
-    self.hovered_chip = chip
+  local button = self:button_at(x, y)
+  local group = button and button.group
+  if group ~= self.hovered_group then
+    self.hovered_group = group
     core.redraw = true
   end
-  self.cursor = chip and "hand" or "arrow"
+  self.cursor = button and "hand" or "arrow"
 end
 
 function PluginView:on_mouse_left()
   PluginView.super.on_mouse_left(self)
-  if self.hovered_chip then self.hovered_chip = nil core.redraw = true end
+  if self.hovered_group then self.hovered_group = nil core.redraw = true end
 end
 
 function PluginView:on_mouse_pressed(button, x, y, clicks)
   if PluginView.super.on_mouse_pressed(self, button, x, y, clicks) then return true end
-  local chip = button == "left" and self:chip_at(x, y)
-  if chip then
-    self:toggle_chip(chip)
-    self.hovered_chip = nil
+  local b = button == "left" and self:button_at(x, y)
+  if b then
+    self:open_menu(b)
     return true
   end
   local i = self:row_at(y)
