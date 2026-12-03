@@ -719,15 +719,22 @@ local function on_disk(id)
   return false
 end
 
----config.addons ids found nowhere on disk, sorted.
+---config.addons ids, and the add-ons they need (dependencies not marked optional, in the
+---add-on directories' manifests: an included add-on's upstream dependency, as nerdicons'
+---font), found nowhere on disk, sorted. (lpm installs an upstream add-on's own.)
 function PluginManager.config_addons_missing()
   local missing, seen = {}, {}
-  for _, id in ipairs(type(config.addons) == "table" and config.addons or {}) do
-    if type(id) == "string" and not seen[id] and not on_disk(id) then
-      seen[id] = true
-      table.insert(missing, id)
+  local manifests = PluginManager.local_manifests().addons
+  local function want(id)
+    if type(id) ~= "string" or seen[id] then return end
+    seen[id] = true
+    if not on_disk(id) then table.insert(missing, id) end
+    local deps = manifests[id] and manifests[id].dependencies
+    for dep, opts in pairs(type(deps) == "table" and deps or {}) do
+      if not (type(opts) == "table" and opts.optional) then want(dep) end
     end
   end
+  for _, id in ipairs(type(config.addons) == "table" and config.addons or {}) do want(id) end
   table.sort(missing)
   return missing
 end

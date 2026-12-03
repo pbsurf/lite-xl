@@ -1029,6 +1029,9 @@ function core.init()
   -- Load defaiult commands first so plugins can override them
   command.add_defaults()
 
+  -- the add-ons a package ships: opt-in, and after those the user module adds
+  core.add_addon_dir(DATADIR .. PATHSEP .. "addons", { opt_in = true, fallback = true })
+
   -- Load user module, plugins and project module
   local got_user_error, got_project_error = not core.load_user_directory()
 
@@ -1350,7 +1353,8 @@ end
 
 ---Directories of add-ons besides the user and data directories, laid out as they
 ---are (plugins/, libraries/, colors/, native modules beside the Lua ones): searched
----after the user directory and before the data directory, in the order added.
+---after the user directory and before the data directory, in the order added; a
+---fallback one (lite-xl's data/addons) after all the others and the data directory.
 ---@type string[]
 core.addon_dirs = {}
 
@@ -1358,14 +1362,19 @@ core.addon_dirs = {}
 ---@type table<string, boolean>
 core.opt_in_addon_dirs = {}
 
+-- the fallback ones of core.addon_dirs, by directory: true
+local fallback_addon_dirs = {}
+
 ---Adds a directory of add-ons (see core.addon_dirs), e.g. a checkout's, so they're
 ---used from there rather than copied into the user directory. From the user module:
 ---it can require them once it's added. Its plugins load with the others; or, with
 ---`opt_in`, only those turned on: listed in config.addons, or on in the plugin manager
 ---(core.set_plugin_enabled(name, true)). lite-xl adds its own (DATADIR/addons, the add-ons
----a package ships) opt-in, after the user module, so those it added come first.
+---a package ships) opt-in before the user module runs (which can then require them, as a
+---color theme), as a `fallback`: after every other add-on directory, added before or
+---after it, so those the user module adds come first.
 ---@param dir string
----@param options? { opt_in: boolean? }
+---@param options? { opt_in: boolean?, fallback: boolean? }
 ---@return boolean added false if it isn't a directory
 function core.add_addon_dir(dir, options)
   local info = system.get_file_info(dir)
@@ -1375,20 +1384,34 @@ function core.add_addon_dir(dir, options)
   for _, d in ipairs(core.addon_dirs) do
     if d == dir then return true end
   end
-  table.insert(core.addon_dirs, dir)
-  -- before the data directory's entries, so after those of the dirs added before
-  local function insert(path, before, entries)
-    local i = path:find(before, 1, true)
-    return i and (path:sub(1, i - 1) .. entries .. path:sub(i)) or (path .. entries)
-  end
-  package.path = insert(package.path, DATADIR .. '/?/init.lua;',
-    dir .. '/?/init.lua;' .. dir .. '/?.lua;')
+  local fallback = options and options.fallback
+  local entries = dir .. '/?/init.lua;' .. dir .. '/?.lua;'
   local suffix = PLATFORM == "Mac OS X" and 'lib' or (PLATFORM == "Windows" and 'dll' or 'so')
-  package.cpath = insert(package.cpath, DATADIR .. '/?.' .. ARCH .. "." .. suffix .. ";",
-    dir .. '/?.' .. ARCH .. "." .. suffix .. ";" ..
+  local centries = dir .. '/?.' .. ARCH .. "." .. suffix .. ";" ..
     dir .. '/?/init.' .. ARCH .. "." .. suffix .. ";" ..
     dir .. '/?.' .. suffix .. ";" ..
-    dir .. '/?/init.' .. suffix .. ";")
+    dir .. '/?/init.' .. suffix .. ";"
+  if fallback then
+    -- last, after the data directory's entries
+    fallback_addon_dirs[dir] = true
+    table.insert(core.addon_dirs, dir)
+    package.path = package.path:gsub(";?$", ";") .. entries
+    package.cpath = package.cpath:gsub(";?$", ";") .. centries
+    return true
+  end
+  -- before the fallback ones in the list (which load_plugins reads last to first: a dir
+  -- added before another wins), and before the data directory's entries in the paths
+  local at = #core.addon_dirs + 1
+  for i, d in ipairs(core.addon_dirs) do
+    if fallback_addon_dirs[d] then at = i break end
+  end
+  table.insert(core.addon_dirs, at, dir)
+  local function insert(path, before, new)
+    local i = path:find(before, 1, true)
+    return i and (path:sub(1, i - 1) .. new .. path:sub(i)) or (path .. new)
+  end
+  package.path = insert(package.path, DATADIR .. '/?/init.lua;', entries)
+  package.cpath = insert(package.cpath, DATADIR .. '/?.' .. ARCH .. "." .. suffix .. ";", centries)
   return true
 end
 
@@ -1519,8 +1542,6 @@ end
 core.plugin_list = {}
 
 function core.load_plugins()
-  -- the add-ons a package ships: opt-in, and after the user module's (they come first)
-  core.add_addon_dir(DATADIR .. PATHSEP .. "addons", { opt_in = true })
   apply_plugin_state()
   core.plugin_list = {}
   opt_in_plugins = {}
