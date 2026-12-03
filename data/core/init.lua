@@ -733,6 +733,11 @@ local keymap = require "core.keymap"
 local config = require "core.config"
 local style = require "core.style"
 
+-- lite-xl's recommended setup (DATADIR/configs/default/init.lua): our add-ons it turns
+-- on, the Qt Creator theme, a header bar in place of the title bar, key bindings and
+-- plugin settings. Settings below it change or add to it.
+-- core.reload_module("configs.default")
+
 ------------------------------ Themes ----------------------------------------
 
 -- light theme:

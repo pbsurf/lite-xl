@@ -244,7 +244,8 @@ jobs:
 
           Unpack and run lite-xl (lite-xl.exe). Our add-ons are in data/addons, none on unless a
           config turns it on (config.addons) or the plugin manager does (plugin-manager:show).
-          Our config: https://github.com/pbsurf/lite-xl-config (put it in lite-xl/user)."
+          The recommended setup, with the add-ons we use: core.reload_module(\"configs.default\")
+          in the user module (the default one has it, commented out)."
           if gh release view nightly > /dev/null 2>&1; then
             gh release edit nightly --prerelease --title "Nightly" --notes "$notes"
           else

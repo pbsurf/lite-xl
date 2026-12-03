@@ -560,7 +560,7 @@ install(TARGETS lite-xl RUNTIME DESTINATION "${lite_bindir}")
 install(FILES licenses/licenses.md DESTINATION "${lite_docdir}")
 install(DIRECTORY docs/api/ DESTINATION "${lite_datadir}")   # contents, not the directory
 install(DIRECTORY data/core DESTINATION "${lite_datadir}" PATTERN start.lua EXCLUDE)
-foreach(d fonts plugins colors)
+foreach(d fonts plugins colors configs)
   install(DIRECTORY data/${d} DESTINATION "${lite_datadir}")
 endforeach()
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/start.lua" DESTINATION "${lite_datadir}/core")

@@ -1,6 +1,6 @@
 # Makes the build directory runnable in place, like scripts/run.sh does on Linux: a data/
 # directory next to the executable (where it looks for it) that follows the source tree.
-# plugins, colors, fonts and lpm are links to the source, so Lua edits there need only a restart;
+# plugins, colors, fonts, configs and lpm are links to the source, so Lua edits there need only a restart;
 # core is copied (refreshed at every build), as it must hold the generated start.lua.
 # Usage: cmake -DSRC=<source dir> -DBIN=<build dir> -P MakeRunTree.cmake
 
@@ -8,7 +8,7 @@ set(data "${BIN}/data")
 file(MAKE_DIRECTORY "${data}")
 
 # data/lpm: lpm.lua and tools.lua for `lite-xl lpm` (lpm/src, which also has lpm.c)
-foreach(d plugins colors fonts lpm)
+foreach(d plugins colors fonts configs lpm)
   set(link "${data}/${d}")
   if(EXISTS "${link}")
     continue()

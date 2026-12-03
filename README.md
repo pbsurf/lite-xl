@@ -104,6 +104,16 @@ upstream's `release/v2.1.x`. Additions to the editor:
   and off, never installed; descriptions from the directory's `manifest.json`),
   and at the start installs `config.addons` ids found nowhere (upstream's) after
   asking once (`plugin-manager:install-config-addons` asks again).
+* **A recommended setup** (`data/configs/default/init.lua`): the add-ons it uses
+  (`config.addons`), the Qt Creator theme, a borderless window with the header
+  bar, key bindings and plugin settings. A user module loads it with
+  `core.reload_module("configs.default")` (the default one suggests it), then
+  changes or adds to it. With it, the first start asks to install the upstream
+  add-ons it lists, then to restart. Not add-ons: the spellcheck plugin offers to
+  download its en_US dictionary; clangd (C and C++ in lsp) is found as
+  `LITE_CLANGD`, else `<user dir>/tools/clangd/bin/clangd[.exe]` (unzip a release
+  from https://github.com/clangd/clangd/releases there and rename its folder),
+  else on PATH.
 * **Plugin manager** (`data/plugins/plugin_manager`): `plugin-manager:show` lists
   the add-ons lpm knows and the plugins and color themes found, with their status
   (and whether a plugin is on) and source (Enter or a right click on one: Install,
