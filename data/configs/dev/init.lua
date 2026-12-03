@@ -1,8 +1,10 @@
--- lite-xl's recommended setup (the fork's): our add-ons it turns on (config.addons), the
--- Qt Creator theme with a borderless window and header bar, key bindings and plugin
--- settings. Not loaded unless a user module asks for it, as the default one suggests:
+-- lite-xl set up for C/C++ and Python development: code intelligence (clangd, ty, ruff),
+-- build and debug (make/CMake, gdb), terminal tabs, git, Python cells and spell check,
+-- with VS Code-style tab keys and a Qt Creator-like look (the add-ons it turns on,
+-- config.addons, and their settings). Not loaded unless a user module asks for it, as
+-- the first start offers and the default user module suggests:
 --
---   core.reload_module("configs.default")
+--   core.reload_module("configs.dev")
 --
 -- (reload_module, so that it runs again with the user module: when that's saved, and on
 -- changing project). Settings for one machine go in the user module, after that line.
@@ -15,20 +17,13 @@ local common = require "core.common"
 
 ------------------------------ Plugins ---------------------------------------
 
--- the add-ons this config uses: ours (shipped with lite-xl in data/addons, where
--- none is on unless listed here) are turned on; upstream ones found nowhere are
--- installed by the plugin manager at the start, after asking. The others of ours
--- stay off; plugin-manager:show lists them all, to turn on and off.
-config.addons = {
-  -- ours
-  "lsp", "lintplus", "widget", "shapes", "build", "debug", "cells", "repl",
-  "language_yaml", "hexview", "tab_switcher", "tab_overflow", "menubar", "headerbar",
-  "breadcrumbs", "highlight_selection", "search_ui", "navigate", "nerdicons",
-  "terminal", "spellcheck", "openurl", "gitfiles", "gitkit", "qtcreator", "autoinsert",
-  "lfautoinsert", "unsaved_lines", "paste_indent", "bracketmatch",
-  -- upstream's (and nerdicons' font, which it needs)
-  "language_make", "json",
-}
+-- the add-ons this config uses (configs/dev/addons.lua, which the first start reads to
+-- install what's missing before its restart): ours (shipped with lite-xl in data/addons,
+-- where none is on unless listed) are turned on; upstream ones found nowhere (nerdicons'
+-- font) are installed by the plugin manager, after asking. The others of ours stay off;
+-- plugin-manager:show lists them all, to turn on and off.
+-- (a copy: a user module adding to config.addons leaves the list as it is)
+config.addons = { table.unpack((require "configs.dev.addons")) }
 
 -- no toolbars under the file browser: the main one's buttons are in the menus,
 -- the build one's in the status bar's build menu
@@ -228,33 +223,27 @@ core.add_thread(function()
   end
 end)
 
--- path of the executable name: the first of candidates that exists, else from PATH
-local function find_exe(name, candidates)
-  local exe = PLATFORM == "Windows" and name .. ".exe" or name
-  candidates = candidates or {}
-  local sep = PLATFORM == "Windows" and ";" or ":"
-  for dir in (os.getenv("PATH") or ""):gmatch("[^" .. sep .. "]+") do
-    table.insert(candidates, dir .. PATHSEP .. exe)
-  end
-  for _, path in ipairs(candidates) do
-    if path and system.get_file_info(path) then return path end
-  end
+-- Language servers: found as LITE_CLANGD (LITE_TY, LITE_RUFF), the user dir's tools/, or
+-- on PATH; else offered for download into tools/ the first time a file they'd handle
+-- opens (configs/dev/tools.lua), and set up when it's there.
+local tools = require "configs.dev.tools"
+local function server(name, setup)
+  local exe = tools.find(name)
+  if exe then return setup(exe) end
+  local lspconfig = require "plugins.lsp.config"
+  tools.watch(name, lspconfig[name].get_options().file_patterns, function(downloaded)
+    setup(downloaded)
+    require("plugins.lsp").start_servers()
+  end)
 end
 
--- clangd for C/C++ (lsp plugin): LITE_CLANGD if set, else one unzipped into the
--- user dir's tools/clangd (see lite-xl's README), else clangd from PATH; none: no
--- setup, rather than the lsp plugin retrying a missing server.
--- Limited for this 2-core, swapless machine: one worker thread (background
+-- clangd for C/C++ (lsp plugin).
+-- Limited for a 2-core, swapless machine: one worker thread (background
 -- indexing ran two in parallel and exhausted memory on ~/maps/explore),
 -- low-priority indexing, and preambles on disk rather than in memory.
 -- No #include added when accepting a completion: missing includes are added on
 -- request, with the "Add #include" fix (ctrl+. on the error, lsp:code-actions).
-local clangd = find_exe("clangd", {
-  os.getenv("LITE_CLANGD") or false,
-  USERDIR .. PATHSEP .. "tools" .. PATHSEP .. "clangd" .. PATHSEP .. "bin"
-    .. PATHSEP .. (PLATFORM == "Windows" and "clangd.exe" or "clangd"),
-})
-if clangd then
+server("clangd", function(clangd)
   local lspconfig = require "plugins.lsp.config"
   local command = {
     clangd,
@@ -274,14 +263,18 @@ if clangd then
   -- clangd on ~/maps/explore held 1.15 GB for 300 MB in use; with one, 510 MB,
   -- as fast (-j=1: one busy thread). Other allocators ignore it.
   lspconfig.clangd.setup { command = command, env = { MALLOC_ARENA_MAX = "1" } }
-end
+end)
 
--- Python (pip install ty ruff): ty for types, completion and navigation, ruff for
--- lint diagnostics and formatting; the lsp plugin runs both on .py files. Set up
--- only if found, as clangd.
+-- Python: ty for types, completion and navigation, ruff for lint diagnostics and
+-- formatting; the lsp plugin runs both on .py files.
 -- ty finds packages from VIRTUAL_ENV or the project's .venv, else python3 on PATH.
 for _, name in ipairs({ "ty", "ruff" }) do
-  if find_exe(name) then require("plugins.lsp.config")[name].setup {} end
+  server(name, function(exe)
+    local lspconfig = require "plugins.lsp.config"
+    local command = { table.unpack(lspconfig[name].get_options().command) }
+    command[1] = exe
+    lspconfig[name].setup { command = command }
+  end)
 end
 
 ---------------------------- Miscellaneous -------------------------------------

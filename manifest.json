@@ -227,6 +227,21 @@
       "path": "addons/libraries/widget"
     },
     {
+      "id": "json",
+      "type": "library",
+      "description": "JSON encoding and decoding (rxi's json.lua; lite-xl-plugin-manager 4aa02c2, unchanged).",
+      "version": "1.0",
+      "mod_version": "3",
+      "path": "addons/libraries/json.lua"
+    },
+    {
+      "id": "language_make",
+      "description": "Syntax for Makefiles (lite-xl-plugins 6e4aa64, unchanged).",
+      "version": "0.1",
+      "mod_version": "3",
+      "path": "addons/plugins/language_make.lua"
+    },
+    {
       "id": "shapes",
       "type": "library",
       "description": "Antialiased shape helpers (squiggle) using renderer.draw_path.",

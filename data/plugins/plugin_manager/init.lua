@@ -146,7 +146,8 @@ PluginManager.decode = decode
 
 local busy = false
 
-local function lpm_command(args)
+local function lpm_command(args, userdir)
+  userdir = userdir or USERDIR
   local cmd
   local lpm = config.plugins.plugin_manager.lpm
   if lpm then
@@ -159,8 +160,8 @@ local function lpm_command(args)
   for _, arg in ipairs(args) do table.insert(cmd, arg) end
   -- lpm's settings (its repositories, what it installed) in the user dir, as what it
   -- installs is: its default, ~/.config/lpm, is one for every user dir
-  for _, arg in ipairs({ "--json", "--quiet", "--progress", "--assume-yes", "--userdir=" .. USERDIR,
-                         "--configdir=" .. USERDIR .. PATHSEP .. "lpm" }) do
+  for _, arg in ipairs({ "--json", "--quiet", "--progress", "--assume-yes", "--userdir=" .. userdir,
+                         "--configdir=" .. userdir .. PATHSEP .. "lpm" }) do
     table.insert(cmd, arg)
   end
   if lpm then -- lite-xl's own lpm adds these for itself
@@ -189,18 +190,19 @@ local function read_stream(proc, stream, on_data)
   if watched then core.unwatch_readable(watched) end
 end
 
----Runs lpm with `args` (in a core thread), showing `label` as a task with lpm's progress.
----Returns lpm's JSON output, decoded, or nil and the error.
+---Runs lpm with `args` (in a core thread), showing `label` as a task with lpm's progress,
+---for `userdir` (default: USERDIR). Returns lpm's JSON output, decoded, or nil and the error.
 ---@param args string[]
 ---@param label string
+---@param userdir? string
 ---@return table? result
 ---@return string? error
-function PluginManager.run(args, label)
+function PluginManager.run(args, label, userdir)
   while busy do core.wait_for("plugin_manager:idle") end
   busy = true
   local task = core.add_task(label)
   local ok, result, err = pcall(function()
-    local cmd = lpm_command(args)
+    local cmd = lpm_command(args, userdir)
     local started, proc = pcall(process.start, cmd)
     if not started then return nil, "can't run lpm: " .. tostring(proc) end
     local out, pending = {}, ""
@@ -549,7 +551,7 @@ local function offer_restart(message)
       { text = "Later", default_no = true },
     }, function(item)
       if item.text == "Restart" then command.perform("core:restart") end
-    end)
+    end, "info")
 end
 
 ---------------------------------------------------------------------------------------------
@@ -719,10 +721,10 @@ local function on_disk(id)
   return false
 end
 
----config.addons ids, and the add-ons they need (dependencies not marked optional, in the
+---Of the add-ons `ids` and those they need (dependencies not marked optional, in the
 ---add-on directories' manifests: an included add-on's upstream dependency, as nerdicons'
----font), found nowhere on disk, sorted. (lpm installs an upstream add-on's own.)
-function PluginManager.config_addons_missing()
+---font), those found nowhere on disk, sorted. (lpm installs an upstream add-on's own.)
+function PluginManager.missing_addons(ids)
   local missing, seen = {}, {}
   local manifests = PluginManager.local_manifests().addons
   local function want(id)
@@ -734,9 +736,14 @@ function PluginManager.config_addons_missing()
       if not (type(opts) == "table" and opts.optional) then want(dep) end
     end
   end
-  for _, id in ipairs(type(config.addons) == "table" and config.addons or {}) do want(id) end
+  for _, id in ipairs(type(ids) == "table" and ids or {}) do want(id) end
   table.sort(missing)
   return missing
+end
+
+---config.addons' add-ons (and those they need) found nowhere on disk, sorted.
+function PluginManager.config_addons_missing()
+  return PluginManager.missing_addons(config.addons)
 end
 
 ---Installs config.addons' add-ons found nowhere (upstream's), after asking; in a core
@@ -801,11 +808,150 @@ function PluginManager.install_config_addons(always)
       PluginManager.refresh()
       offer_restart("Installed the config's " .. table.concat(to_install, ", ") .. ".")
     end)
-  end)
+  end, "info")
 end
 
--- at the start, once the plugins have loaded (and only lpm if something's missing)
-core.add_thread(function() PluginManager.install_config_addons(false) end)
+---------------------------------------------------------------------------------------------
+-- The first start (core.first_start: this start created the user dir): set up for C/C++
+-- and Python development (configs.dev) or kept minimal, and where the settings are.
+
+-- Shows a nag and waits for its answer (in a core thread): the option's text.
+local function ask(title, message, options)
+  local answer
+  core.nag_view:show(title, message, options, function(item) answer = item and item.text or "" end, "info")
+  while answer == nil do coroutine.yield(0.1) end
+  return answer
+end
+
+-- Where a portable user dir would be (lite-xl's folder's user/), if one can be made there
+-- and lite-xl wasn't given a user dir (--userdir, LITE_USERDIR).
+local function portable_dir()
+  if rawget(_G, "USERDIR_ARG") or os.getenv("LITE_USERDIR") then return nil end
+  local dir = EXEDIR .. PATHSEP .. "user"
+  if common.normalize_path(dir) == common.normalize_path(USERDIR) then return nil end
+  if system.get_file_info(dir) then return nil end
+  -- writable? (Program Files isn't): made, then removed again
+  if not system.mkdir(dir) then return nil end
+  system.rmdir(dir)
+  return dir
+end
+
+-- A user dir the first start replaced with a portable one is removed at the next start
+-- (this one still uses it: the session and the workspace are saved there on quitting), if
+-- it holds only what lite-xl writes itself: init.lua, session.lua, ws/, storage/ and empty
+-- directories. The portable one names it in this file.
+local MOVED_FROM = "moved-from.txt"
+
+local function only_editor_files(dir, top)
+  for _, name in ipairs(system.list_dir(dir) or {}) do
+    local path = dir .. PATHSEP .. name
+    local info = system.get_file_info(path)
+    if not info then return false end
+    local editor_own = top and (name == "init.lua" or name == "session.lua" or name == "ws" or name == "storage")
+    if not editor_own then
+      if info.type ~= "dir" or not only_editor_files(path, false) then return false end
+    end
+  end
+  return true
+end
+
+local function remove_moved_from()
+  local marker = USERDIR .. PATHSEP .. MOVED_FROM
+  local f = io.open(marker, "rb")
+  if not f then return end
+  local old = f:read("*l")
+  f:close()
+  os.remove(marker)
+  if not old or not system.get_file_info(old) then return end
+  if only_editor_files(old, true) then
+    common.rm(old, true)
+    core.log("Removed %s (lite-xl's settings are in %s now)", old, USERDIR)
+  else
+    core.log("%s, lite-xl's user dir before it was portable, holds more than lite-xl wrote: left as it is", old)
+  end
+end
+
+local DEV_LINE = 'core.reload_module("configs.dev")'
+
+function PluginManager.first_start()
+  local dev = ask("Welcome to lite-xl",
+    "Set up lite-xl for C/C++ and Python development?\n"
+    .. "Code intelligence (clangd, ty, ruff), build and debug (make/CMake, gdb), terminal tabs, git,\n"
+    .. "Python cells and spell check, with VS Code-style tab keys and a Qt Creator-like look.\n"
+    .. "Change it any time in the plugin manager or your user module.", {
+      { text = "Set up for development", default_yes = true },
+      { text = "Keep it minimal", default_no = true },
+    }) == "Set up for development"
+  local portable = portable_dir()
+  if portable then
+    portable = ask("Welcome to lite-xl",
+      "Keep your settings in lite-xl's folder (portable)?\n"
+      .. "  " .. portable .. "\n"
+      .. "or in your user folder:\n"
+      .. "  " .. common.home_encode(USERDIR), {
+        { text = "Portable", default_yes = true },
+        { text = "In my user folder", default_no = true },
+      }) == "Portable" and portable or nil
+  end
+  local userdir = portable or USERDIR
+  if not dev and not portable then return end
+
+  -- the user module: the default one, with configs.dev on for development
+  local f = io.open(USERDIR .. PATHSEP .. "init.lua", "rb")
+  local text = f and f:read("*a") or ""
+  if f then f:close() end
+  if dev then
+    local on, n = text:gsub("%-%- " .. DEV_LINE:gsub("%p", "%%%0"), DEV_LINE, 1)
+    text = n == 1 and on or (text .. "\nlocal core = require \"core\"\n" .. DEV_LINE .. "\n")
+  end
+  if portable then
+    common.mkdirp(portable)
+    for _, d in ipairs({ "plugins", "colors", "fonts" }) do system.mkdir(portable .. PATHSEP .. d) end
+  end
+  f = io.open(userdir .. PATHSEP .. "init.lua", "wb")
+  if not f then core.error("Can't write %s", userdir .. PATHSEP .. "init.lua") return end
+  f:write(text)
+  f:close()
+  if portable then
+    f = io.open(portable .. PATHSEP .. MOVED_FROM, "wb")
+    if f then f:write(USERDIR, "\n") f:close() end
+  end
+
+  -- what the setup needs from upstream (nerdicons' font), before the restart
+  if dev then
+    local ok, ids = pcall(require, "configs.dev.addons")
+    local missing = ok and PluginManager.missing_addons(ids) or {}
+    if #missing > 0 then
+      local result, err = PluginManager.run({ "install", table.unpack(missing) },
+        "Installing " .. table.concat(missing, ", "), userdir)
+      if result then
+        core.log("Installed %s", table.concat(missing, ", "))
+      else
+        core.warn("Can't install %s now (%s): asked again at the next start", table.concat(missing, ", "), err)
+      end
+    end
+  end
+
+  local done = dev and portable and "set up for development, with its settings in " .. portable
+    or dev and "set up for development" or "made portable, with its settings in " .. portable
+  if ask("Welcome to lite-xl", "lite-xl is " .. done .. ".\nRestart it to start with that?", {
+    { text = "Restart", default_yes = true },
+    { text = "Later", default_no = true },
+  }) == "Restart" then
+    command.perform("core:restart")
+  end
+end
+
+-- at the start, once the plugins have loaded: the first start's questions, else config.addons
+-- (only lpm if something's missing)
+core.add_thread(function()
+  if core.first_start then
+    PluginManager.first_start()
+  else
+    remove_moved_from()
+    PluginManager.install_config_addons(false)
+  end
+end)
 
 ---------------------------------------------------------------------------------------------
 -- Commands

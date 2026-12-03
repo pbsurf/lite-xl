@@ -104,16 +104,26 @@ upstream's `release/v2.1.x`. Additions to the editor:
   and off, never installed; descriptions from the directory's `manifest.json`),
   and at the start installs `config.addons` ids found nowhere (upstream's) after
   asking once (`plugin-manager:install-config-addons` asks again).
-* **A recommended setup** (`data/configs/default/init.lua`): the add-ons it uses
-  (`config.addons`), the Qt Creator theme, a borderless window with the header
-  bar, key bindings and plugin settings. A user module loads it with
-  `core.reload_module("configs.default")` (the default one suggests it), then
-  changes or adds to it. With it, the first start asks to install the upstream
-  add-ons it lists, then to restart. Not add-ons: the spellcheck plugin offers to
-  download its en_US dictionary; clangd (C and C++ in lsp) is found as
-  `LITE_CLANGD`, else `<user dir>/tools/clangd/bin/clangd[.exe]` (unzip a release
-  from https://github.com/clangd/clangd/releases there and rename its folder),
-  else on PATH.
+* **A setup for C/C++ and Python development** (`data/configs/dev/init.lua`):
+  code intelligence (clangd, ty, ruff), build and debug (make/CMake, gdb),
+  terminal tabs, git, Python cells and spell check, with VS Code-style tab keys
+  and a Qt Creator-like look: the add-ons it uses (`data/configs/dev/addons.lua`,
+  its `config.addons`) and their settings. A user module loads it with
+  `core.reload_module("configs.dev")`, then changes or adds to it.
+* **First start:** when lite-xl creates its user dir, it asks whether to set up
+  for C/C++ and Python development (that line in the new user module, and the
+  upstream add-on it needs, nerdicons' font, installed with lpm) or keep it
+  minimal, and, when lite-xl's folder is writable and no user dir was given
+  (`--userdir`, `LITE_USERDIR`), whether to keep the settings there (`user/`,
+  portable) or in `~/.config/lite-xl`; then offers a restart. A user dir it
+  replaced with a portable one is removed at the next start if it holds only
+  what lite-xl wrote.
+* **Language servers on demand** (`data/configs/dev/tools.lua`): with the setup,
+  clangd, ty and ruff are found as `LITE_CLANGD` (`LITE_TY`, `LITE_RUFF`), in the
+  user dir's `tools/`, or on PATH; else, the first time a C/C++ or Python file
+  opens, offered for download into `tools/` (fixed releases from their GitHub
+  pages, x86_64 Windows and Linux) and started at once. The spellcheck plugin
+  offers its en_US dictionary the same way.
 * **Plugin manager** (`data/plugins/plugin_manager`): `plugin-manager:show` lists
   the add-ons lpm knows and the plugins and color themes found, with their status
   (and whether a plugin is on) and source (Enter or a right click on one: Install,

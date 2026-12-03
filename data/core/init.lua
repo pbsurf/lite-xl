@@ -733,10 +733,11 @@ local keymap = require "core.keymap"
 local config = require "core.config"
 local style = require "core.style"
 
--- lite-xl's recommended setup (DATADIR/configs/default/init.lua): our add-ons it turns
--- on, the Qt Creator theme, a header bar in place of the title bar, key bindings and
--- plugin settings. Settings below it change or add to it.
--- core.reload_module("configs.default")
+-- lite-xl set up for C/C++ and Python development (DATADIR/configs/dev/init.lua): code
+-- intelligence (clangd, ty, ruff), build and debug (make/CMake, gdb), terminal tabs, git,
+-- Python cells and spell check, with VS Code-style tab keys and a Qt Creator-like look.
+-- Settings below it change or add to it.
+-- core.reload_module("configs.dev")
 
 ------------------------------ Themes ----------------------------------------
 
@@ -851,11 +852,16 @@ local config = require "core.config"
 end
 
 
+---Whether this start created the user dir (lite-xl's first start with it): the plugin
+---manager then asks how to set it up.
+core.first_start = false
+
 function core.load_user_directory()
   return core.try(function()
     local stat_dir = system.get_file_info(USERDIR)
     if not stat_dir then
       create_user_directory()
+      core.first_start = true
     end
     local init_filename = USERDIR .. PATHSEP .. "init.lua"
     local stat_file = system.get_file_info(init_filename)

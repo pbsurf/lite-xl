@@ -244,8 +244,8 @@ jobs:
 
           Unpack and run lite-xl (lite-xl.exe). Our add-ons are in data/addons, none on unless a
           config turns it on (config.addons) or the plugin manager does (plugin-manager:show).
-          The recommended setup, with the add-ons we use: core.reload_module(\"configs.default\")
-          in the user module (the default one has it, commented out)."
+          The first start offers to set it up for C/C++ and Python development (configs.dev:
+          code intelligence, build and debug, terminal, git), and a portable install."
           if gh release view nightly > /dev/null 2>&1; then
             gh release edit nightly --prerelease --title "Nightly" --notes "$notes"
           else

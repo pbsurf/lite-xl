@@ -140,7 +140,7 @@ local function offer_dictionary(on_ready)
       if get_checker() and on_ready then on_ready() end
       core.redraw = true
     end)
-  end)
+  end, "info")
 end
 
 function get_checker(on_ready)
