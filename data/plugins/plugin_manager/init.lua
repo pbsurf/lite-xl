@@ -3,7 +3,12 @@
 -- on and off (core.set_plugin_enabled). lpm is lite-xl's own (`lite-xl lpm`, with the
 -- system's curl, tar and git) unless config.plugins.plugin_manager.lpm names an lpm
 -- executable. Commands: plugin-manager:show (the list), :install, :uninstall, :enable,
--- :disable, :upgrade, :refresh, :add-repository, :remove-repository.
+-- :disable, :upgrade, :refresh, :add-repository, :remove-repository,
+-- :install-config-addons.
+--
+-- The add-ons in opt-in add-on directories (lite-xl's own data/addons: ours, shipped with
+-- it) are "included": turned on and off, never installed. config.addons ids found nowhere
+-- (upstream's) are installed after asking, at the start.
 --
 -- The sources (lpm's repositories) are lpm's own list, which add-repository and
 -- remove-repository change, unless config.plugins.plugin_manager.repositories gives them:
@@ -38,6 +43,9 @@ local PluginManager = {
   ---changes made this session that need a restart, as messages
   ---@type string[]
   pending = {},
+  ---plugins turned on or off this session, by name: true
+  ---@type table<string, boolean>
+  changed = {},
   ---counts changes to the above (and to plugins' on/off state), for views to notice
   generation = 0,
   ---whether a refresh is running
@@ -354,7 +362,41 @@ local function newer(a, b)
   return false
 end
 
--- Reads our source's "compatibility" (the first repository whose manifest has one).
+local function read_manifest(path)
+  local f = io.open(path, "rb")
+  if not f then return nil end
+  local text = f:read("*a")
+  f:close()
+  local ok, manifest = pcall(decode, text)
+  return ok and type(manifest) == "table" and manifest or nil
+end
+
+local local_manifests
+---What the add-on directories' manifests (DIR/manifest.json, or the one above DIR, as a
+---checkout's) say: { addons = { [id] = manifest entry }, compatibility = table? }. Read
+---once.
+function PluginManager.local_manifests()
+  if local_manifests then return local_manifests end
+  local_manifests = { addons = {} }
+  for _, dir in ipairs(core.addon_dirs) do
+    local manifest = read_manifest(dir .. PATHSEP .. "manifest.json")
+      or read_manifest(common.dirname(dir) .. PATHSEP .. "manifest.json")
+    if manifest then
+      for _, addon in ipairs(type(manifest.addons) == "table" and manifest.addons or {}) do
+        if type(addon) == "table" and addon.id and not local_manifests.addons[addon.id] then
+          local_manifests.addons[addon.id] = addon
+        end
+      end
+      if type(manifest.compatibility) == "table" and not local_manifests.compatibility then
+        local_manifests.compatibility = manifest.compatibility
+      end
+    end
+  end
+  return local_manifests
+end
+
+-- Reads our "compatibility": from the first repository whose manifest has one (ours, by
+-- its name), else from an add-on directory's (a package's data/addons).
 local function load_compatibility()
   local compat = { tested = {}, replaced = {}, broken = {}, source = nil }
   for _, repo in ipairs(PluginManager.repositories or {}) do
@@ -373,6 +415,12 @@ local function load_compatibility()
       end
     end
   end
+  local c = not compat.source and PluginManager.local_manifests().compatibility
+  if c then
+    for _, id in ipairs(type(c.tested) == "table" and c.tested or {}) do compat.tested[id] = true end
+    compat.replaced = type(c.replaced) == "table" and c.replaced or {}
+    compat.broken = type(c.broken) == "table" and c.broken or {}
+  end
   PluginManager.compat = compat
 end
 
@@ -384,7 +432,8 @@ end
 ---@return string? note
 function PluginManager.compatibility(id, source, type)
   local compat = PluginManager.compat
-  if source == "" or source == "local" or source == "built in" or source == compat.source then return nil end
+  if source == "" or source == "local" or source == "included" or source == "built in"
+     or source == compat.source then return nil end
   if type == "color" or type == "font" then return nil end
   if compat.replaced[id] then return "replaced", tostring(compat.replaced[id]) end
   if compat.broken[id] then return "broken", tostring(compat.broken[id]) end
@@ -439,14 +488,19 @@ local function with_addons(f)
 end
 
 ---Plugins installed (in the user dir) that depend on `id`, and loaded plugins that do.
-function PluginManager.dependents(id)
-  local found = {}
-  for other_id, addon in pairs(PluginManager.addons or {}) do
-    if type(addon.dependencies) == "table" and addon.dependencies[id]
-       and (addon.status == "installed" or package.loaded["plugins." .. other_id]) then
+---(From lpm's manifests and the add-on directories'.) With `loaded_only`, only loaded ones.
+function PluginManager.dependents(id, loaded_only)
+  local found, seen = {}, {}
+  local function check(other_id, addon)
+    if seen[other_id] or type(addon.dependencies) ~= "table" or not addon.dependencies[id] then return end
+    local loaded = package.loaded["plugins." .. other_id] ~= nil
+    if loaded or (not loaded_only and addon.status == "installed") then
+      seen[other_id] = true
       table.insert(found, other_id)
     end
   end
+  for other_id, addon in pairs(PluginManager.addons or {}) do check(other_id, addon) end
+  for other_id, addon in pairs(PluginManager.local_manifests().addons) do check(other_id, addon) end
   table.sort(found)
   return found
 end
@@ -462,12 +516,13 @@ function PluginManager.local_plugins()
   return plugins
 end
 
----The color themes found on disk, by name: { name, dir, builtin }. Searched as
+---The color themes found on disk, by name: { name, dir, builtin, opt_in }. Searched as
 ---require("colors.<name>") finds them: the data dir's, the added add-on directories', the
 ---user dir's (a later one replaces an earlier one of the same name).
 function PluginManager.local_colors()
   local colors = {}
   local function scan(root, builtin)
+    local opt_in = core.opt_in_addon_dirs[root] == true
     local dir = root .. PATHSEP .. "colors"
     for _, file in ipairs(system.list_dir(dir) or {}) do
       local path = dir .. PATHSEP .. file
@@ -476,7 +531,7 @@ function PluginManager.local_colors()
         local info = system.get_file_info(path)
         if info and info.type == "dir" and system.get_file_info(path .. PATHSEP .. "init.lua") then name = file end
       end
-      if name then colors[name] = { name = name, dir = dir, builtin = builtin } end
+      if name then colors[name] = { name = name, dir = dir, builtin = builtin, opt_in = opt_in } end
     end
   end
   scan(DATADIR, true)
@@ -599,8 +654,8 @@ function PluginManager.set_enabled(name, enabled)
       core.error("%s is turned off in the user module (config.plugins.%s = false)", name, name)
       return
     end
-    -- on is the default, except in an opt-in add-on directory
-    core.set_plugin_enabled(name, core.plugin_opt_in(name) or nil)
+    -- on is the default, except in an opt-in add-on directory and not in config.addons
+    core.set_plugin_enabled(name, (core.plugin_opt_in(name) and not PluginManager.in_config(name)) or nil)
   else
     core.set_plugin_enabled(name, false)
     local dependents = PluginManager.dependents(name)
@@ -609,6 +664,7 @@ function PluginManager.set_enabled(name, enabled)
     end
   end
   local loaded = package.loaded["plugins." .. name] ~= nil
+  PluginManager.changed[name] = true
   notify()
   if (enabled and not loaded) or (not enabled and loaded) then
     offer_restart(string.format("Turned %s %s.", name, enabled and "on" or "off"))
@@ -634,6 +690,115 @@ function PluginManager.remove_repository(url)
     PluginManager.refresh()
   end)
 end
+
+---------------------------------------------------------------------------------------------
+-- config.addons: installing those found nowhere
+
+---Whether config.addons lists `id`.
+function PluginManager.in_config(id)
+  for _, v in ipairs(type(config.addons) == "table" and config.addons or {}) do
+    if v == id then return true end
+  end
+  return false
+end
+
+-- Whether add-on `id` is on disk: a plugin core found, a color theme, or a library or font
+-- in a plugins/libraries/colors/fonts directory of the data dir, an add-on dir or the user
+-- dir (a file or directory named after it).
+local function on_disk(id)
+  for _, entry in ipairs(core.plugin_list) do if entry.name == id then return true end end
+  if PluginManager.local_colors()[id] then return true end
+  local roots = { DATADIR, USERDIR }
+  for _, dir in ipairs(core.addon_dirs) do table.insert(roots, dir) end
+  for _, root in ipairs(roots) do
+    for _, kind in ipairs({ "libraries", "fonts", "plugins" }) do
+      local base = root .. PATHSEP .. kind .. PATHSEP .. id
+      if system.get_file_info(base) or system.get_file_info(base .. ".lua") then return true end
+    end
+  end
+  return false
+end
+
+---config.addons ids found nowhere on disk, sorted.
+function PluginManager.config_addons_missing()
+  local missing, seen = {}, {}
+  for _, id in ipairs(type(config.addons) == "table" and config.addons or {}) do
+    if type(id) == "string" and not seen[id] and not on_disk(id) then
+      seen[id] = true
+      table.insert(missing, id)
+    end
+  end
+  table.sort(missing)
+  return missing
+end
+
+---Installs config.addons' add-ons found nowhere (upstream's), after asking; in a core
+---thread. Unless `always`, a set of them the user put off (Not now) isn't asked about again.
+function PluginManager.install_config_addons(always)
+  local missing = PluginManager.config_addons_missing()
+  if #missing == 0 then
+    if always then core.log("Plugin manager: the config's add-ons are all here") end
+    return
+  end
+  local storage = require "core.storage"
+  local key = table.concat(missing, ",")
+  if not always and storage.load("plugin_manager", "config_addons_declined") == key then
+    core.log_quiet("Plugin manager: not installing the config's %s (put off; plugin-manager:install-config-addons)", key)
+    return
+  end
+  if not PluginManager.addons then
+    local ok, err = PluginManager.refresh()
+    if not ok then core.error("Plugin manager: can't list add-ons for the config's %s: %s", key, err) return end
+  end
+  local to_install, unknown, refused, lines = {}, {}, {}, {}
+  for _, id in ipairs(missing) do
+    local addon = PluginManager.addons[id]
+    if not addon or addon.status == "incompatible" then
+      table.insert(unknown, id)
+    elseif addon.status == "available" then
+      local source = PluginManager.source_name(addon.repository)
+      local status, note = PluginManager.compatibility(id, source, addon.type)
+      if status == "replaced" then
+        table.insert(refused, id .. " (replaced by " .. note .. ")")
+      else
+        table.insert(to_install, id)
+        table.insert(lines, string.format("  %s (%s from %s%s)", id, addon.type or "plugin", source,
+          status == "untested" and ", untested" or status == "broken" and ", known broken" or ""))
+      end
+    end -- else lpm has it (installed): nothing to do
+  end
+  if #unknown > 0 then
+    core.warn("Plugin manager: config.addons lists add-ons no source has: %s", table.concat(unknown, ", "))
+  end
+  if #refused > 0 then
+    core.warn("Plugin manager: not installing the config's %s", table.concat(refused, ", "))
+  end
+  if #to_install == 0 then return end
+  core.nag_view:show("Plugin Manager",
+    string.format("This config (config.addons) uses %d add-on%s that %s installed:\n%s\n\nInstall %s?",
+      #to_install, #to_install == 1 and "" or "s", #to_install == 1 and "isn't" or "aren't",
+      table.concat(lines, "\n"), #to_install == 1 and "it" or "them"), {
+    { text = "Install", default_yes = true },
+    { text = "Not now", default_no = true },
+  }, function(item)
+    if item.text ~= "Install" then
+      storage.save("plugin_manager", "config_addons_declined", key)
+      core.log("Plugin manager: not now; plugin-manager:install-config-addons installs them later")
+      return
+    end
+    storage.clear("plugin_manager", "config_addons_declined")
+    core.add_thread(function()
+      local result, err = PluginManager.run({ "install", table.unpack(to_install) }, "Installing the config's add-ons")
+      if not result then core.error("Can't install the config's add-ons: %s", err) return end
+      core.log("Installed %s", table.concat(to_install, ", "))
+      PluginManager.refresh()
+      offer_restart("Installed the config's " .. table.concat(to_install, ", ") .. ".")
+    end)
+  end)
+end
+
+-- at the start, once the plugins have loaded (and only lpm if something's missing)
+core.add_thread(function() PluginManager.install_config_addons(false) end)
 
 ---------------------------------------------------------------------------------------------
 -- Commands
@@ -713,6 +878,9 @@ command.add(nil, {
       function(name) PluginManager.set_enabled(name, false) end)
   end,
   ["plugin-manager:upgrade"] = function() PluginManager.upgrade() end,
+  ["plugin-manager:install-config-addons"] = function()
+    core.add_thread(function() PluginManager.install_config_addons(true) end)
+  end,
   ["plugin-manager:refresh"] = function()
     core.add_thread(function()
       local ok, err = PluginManager.refresh()

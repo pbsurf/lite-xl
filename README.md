@@ -99,7 +99,11 @@ upstream's `release/v2.1.x`. Additions to the editor:
   adds a directory whose plugins load only when turned on: listed in
   `config.addons` (the add-ons a config uses, by id) or on in the plugin manager.
   lite-xl adds its own `data/addons` (the add-ons a package ships) that way,
-  after the user module, so directories the user module added come first.
+  after the user module, so directories the user module added come first. The
+  plugin manager lists their plugins and color themes as "included" (turned on
+  and off, never installed; descriptions from the directory's `manifest.json`),
+  and at the start installs `config.addons` ids found nowhere (upstream's) after
+  asking once (`plugin-manager:install-config-addons` asks again).
 * **Plugin manager** (`data/plugins/plugin_manager`): `plugin-manager:show` lists
   the add-ons lpm knows and the plugins and color themes found, with their status
   (and whether a plugin is on) and source (Enter or a right click on one: Install,

@@ -86,6 +86,7 @@ local STATUS_TEXT = {
   core = "built in",
   bundled = "built in",
   ["local"] = "added",
+  included = "included",
   incompatible = "incompatible",
 }
 
@@ -152,6 +153,7 @@ local STATUS_CLASSES = {
   core = { installed = true, builtin = true },
   bundled = { installed = true, builtin = true },
   ["local"] = { installed = true, added = true },
+  included = { installed = true, included = true },
   available = { available = true },
 }
 
@@ -203,23 +205,29 @@ end
 ---------------------------------------------------------------------------------------------
 -- Rows
 
--- "installed, on", "built in, off *", "added, off (user module)", "built in color": the
+-- "installed, on", "built in, off *", "included, off (needed by lsp)", "built in color": the
 -- status, and for a plugin that's here whether it's on (* when that takes a restart), for
 -- the color theme in use "in use"
 local COMPAT_TEXT = { untested = ", untested", replaced = ", replaced by core", broken = ", broken" }
 
 local function status_text(row)
   local text = STATUS_TEXT[row.status] or row.status
-  if COMPAT_TEXT[row.compat] then return text .. (row.type ~= "plugin" and " " .. row.type or "") .. COMPAT_TEXT[row.compat] end
+  local compat = COMPAT_TEXT[row.compat] or ""
   if row.type ~= "plugin" then
-    return text .. " " .. row.type .. (row.type == "color" and on_value(row) == "on" and ", in use" or "")
+    return text .. " " .. row.type .. (row.type == "color" and on_value(row) == "on" and ", in use" or "") .. compat
   end
-  if not is_present_plugin(row) then return text end
+  if not is_present_plugin(row) then return text .. compat end
   local enabled, by = core.plugin_enabled(row.id)
   local loaded = package.loaded["plugins." .. row.id] ~= nil
-  text = text .. (enabled and ", on" or (by == "config" and ", off (user module)" or ", off"))
-  if enabled ~= loaded and by ~= "config" then text = text .. " *" end
-  return text
+  local on = row.status == "included" and PluginManager.in_config(row.id) and ", on (config)" or ", on"
+  text = text .. (enabled and on or (by == "config" and ", off (user module)" or ", off"))
+  if enabled ~= loaded and PluginManager.changed[row.id] then
+    text = text .. " *" -- turned on or off this session: from the next start
+  elseif loaded and not enabled then
+    local needed = PluginManager.dependents(row.id, true)
+    if #needed > 0 then text = text .. " (needed by " .. table.concat(needed, ", ") .. ")" end
+  end
+  return text .. compat
 end
 
 -- The rows: lpm's add-ons, and plugins and colors core finds that lpm doesn't know (from an
@@ -240,14 +248,15 @@ function PluginView:rebuild()
       seen[type .. ":" .. id] = true
       local on_disk = found[type] and found[type][id]
       local here = addon.status == "available" and on_disk and not on_disk.builtin
+      local status = here and (on_disk.opt_in and "included" or "local") or addon.status
       local source
-      if here then source = "local"
+      if here then source = status
       elseif addon.status == "core" or addon.status == "bundled" then source = "built in"
       else source = PluginManager.source_name(addon.repository) end
       table.insert(rows, {
         id = id,
         type = type,
-        status = here and "local" or addon.status,
+        status = status,
         version = addon.version and tostring(addon.version) or "",
         description = plain(addon.description or ""),
         source = source,
@@ -258,13 +267,17 @@ function PluginView:rebuild()
   for type, list in pairs(found) do
     for name, entry in pairs(list) do
       if not seen[type .. ":" .. name] then
+        -- what the add-on directory's manifest says of it (a package's: lpm doesn't know them)
+        local info = PluginManager.local_manifests().addons[name] or {}
+        local status = entry.builtin and "core" or entry.opt_in and "included" or "local"
         table.insert(rows, {
           id = name,
           type = type,
-          status = entry.builtin and "core" or "local",
-          version = "",
-          description = entry.dir and common.home_encode(entry.dir) or "",
-          source = entry.builtin and "built in" or "local",
+          status = status,
+          version = info.version and tostring(info.version) or "",
+          description = info.description and plain(tostring(info.description))
+            or (entry.dir and common.home_encode(entry.dir) or ""),
+          source = status == "core" and "built in" or status,
         })
       end
     end
@@ -289,7 +302,7 @@ function PluginView:rebuild()
   end
   local others = {}
   for _, row in ipairs(rows) do if not names[source_key(row.source)] then others[row.source] = true end end
-  for _, name in ipairs({ "local", "built in" }) do
+  for _, name in ipairs({ "included", "local", "built in" }) do
     if others[name] then add_source(name) others[name] = nil end
   end
   local rest = {}
@@ -337,7 +350,7 @@ local GROUPS = {
     { "plugin", "plugins" }, { "color", "colors" }, { "font", "fonts" }, { "library", "libraries" },
     { "meta", "meta" } } },
   { key = "status", label = "Status", values = {
-    { "installed", "installed" }, { "builtin", "built in" }, { "added", "added" },
+    { "installed", "installed" }, { "builtin", "built in" }, { "included", "included" }, { "added", "added" },
     { "available", "available" }, { "upgradable", "upgradable" } } },
   { key = "on", label = "On", values = { { "on", "on" }, { "off", "off" } } },
   { key = "tested", label = "Tested", values = { { "yes", "yes" }, { "no", "no" } } },
