@@ -4,10 +4,12 @@
 -- to add or remove it, "all" to clear its group). Typing filters too: words match names and
 -- descriptions, and the chips' tokens can be typed:
 --   type:plugin|color|font|library|meta   status:installed|available|upgradable|builtin|added
---   on:on|off                              source:<name>
+--   on:on|off   tested:yes|no              source:<name>
 -- keep rows with that (several values: any of them, as type:plugin,color; ! before the
 -- value: not, as type:!color). status:installed is everything here, not merely available;
 -- on:on is the plugins that load and the color theme in use, on:off the others here.
+-- tested:no is an add-on from a source other than ours that our manifest's "compatibility"
+-- doesn't list as tested (untested, broken or replaced by core); tested:yes the others.
 local core = require "core"
 local common = require "core.common"
 local command = require "core.command"
@@ -65,7 +67,7 @@ end
 -- Filtering
 
 -- The filter's tokens: { words = { ... }, keys = { type = { values..., negated = bool }, ... } }
-local FILTER_KEYS = { type = true, status = true, source = true, on = true }
+local FILTER_KEYS = { type = true, status = true, source = true, on = true, tested = true }
 local VALUE_ALIASES = { on = { yes = "on", no = "off" }, status = { here = "installed" } }
 
 local function parse_filter(text)
@@ -112,6 +114,12 @@ local function on_value(row)
   return core.plugin_enabled(row.id) and "on" or "off"
 end
 
+-- "no" for an add-on not known to work with this fork's core, else "yes"
+local NOT_TESTED = { untested = true, broken = true, replaced = true }
+local function tested_value(row)
+  return NOT_TESTED[row.compat] and "no" or "yes"
+end
+
 -- source:<value> is a source's name exactly when one is called that, else part of one
 local function matches(row, filter, sources)
   for _, word in ipairs(filter.words) do
@@ -124,6 +132,7 @@ local function matches(row, filter, sources)
     for _, v in ipairs(values) do
       if key == "type" then any = any or row.type == v
       elseif key == "status" then any = any or (STATUS_CLASSES[row.status] or {})[v] == true
+      elseif key == "tested" then any = any or tested_value(row) == v
       elseif key == "source" then
         local s = source_key(row.source)
         if sources[v] then any = any or s == v
@@ -142,8 +151,11 @@ end
 -- "installed, on", "built in, off *", "added, off (user module)", "built in color": the
 -- status, and for a plugin that's here whether it's on (* when that takes a restart), for
 -- the color theme in use "in use"
+local COMPAT_TEXT = { untested = ", untested", replaced = ", replaced by core", broken = ", broken" }
+
 local function status_text(row)
   local text = STATUS_TEXT[row.status] or row.status
+  if COMPAT_TEXT[row.compat] then return text .. (row.type ~= "plugin" and " " .. row.type or "") .. COMPAT_TEXT[row.compat] end
   if row.type ~= "plugin" then
     return text .. " " .. row.type .. (row.type == "color" and on_value(row) == "on" and ", in use" or "")
   end
@@ -202,7 +214,12 @@ function PluginView:rebuild()
       end
     end
   end
-  for _, row in ipairs(rows) do row.status_text = status_text(row) end
+  for _, row in ipairs(rows) do
+    local note
+    row.compat, note = PluginManager.compatibility(row.id, row.source, row.type)
+    if note then row.description = "(" .. (row.compat == "replaced" and "replaced by " or "") .. note .. ") " .. row.description end
+    row.status_text = status_text(row)
+  end
 
   -- the sources: the repositories' in their order, then the others
   local sources, names = {}, {}
@@ -265,6 +282,7 @@ local GROUPS = {
   { key = "status", label = "Status", chips = {
     { "installed", "installed" }, { "available", "available" }, { "upgradable", "upgradable" } } },
   { key = "on", label = "On", chips = { { "on", "on" }, { "off", "off" } } },
+  { key = "tested", label = "Tested", chips = { { "yes", "yes" }, { "no", "no" } } },
   { key = "source", label = "Source" },
 }
 
@@ -425,8 +443,10 @@ function PluginView:draw()
       x = x + w
     end
     cell(row.id, row.status == "available" and style.text or style.accent, columns.id)
-    local on = on_value(row) == "on"
-    cell(row.status_text, on and style.good or style.dim, columns.status_text)
+    local status_color = style.dim
+    if on_value(row) == "on" then status_color = style.good
+    elseif COMPAT_TEXT[row.compat] then status_color = style.warn end
+    cell(row.status_text, status_color, columns.status_text)
     cell(row.version, style.dim, columns.version)
     cell(row.source, style.dim, columns.source)
     local rest = x0 + width - x
@@ -550,7 +570,13 @@ function PluginView:actions()
   if not row then return {} end
   local items = {}
   local function add(text, fn) table.insert(items, { text = text, command = fn }) end
-  if row.status == "available" then add("Install", function() PluginManager.install(row.id) end) end
+  if row.status == "available" then
+    if row.compat == "replaced" then
+      table.insert(items, { text = "Replaced by core: not installable", command = function() end, disabled = true })
+    else
+      add(row.compat == "broken" and "Install (known broken)..." or "Install", function() PluginManager.install(row.id) end)
+    end
+  end
   if is_present_plugin(row) then
     local enabled, by = core.plugin_enabled(row.id)
     if enabled then

@@ -42,6 +42,9 @@ local PluginManager = {
   generation = 0,
   ---whether a refresh is running
   refreshing = false,
+  ---what our source's manifest says about upstream add-ons (its "compatibility": tested,
+  ---replaced, broken), and our source's name; see PluginManager.compatibility
+  compat = { tested = {}, replaced = {}, broken = {}, source = nil },
 }
 
 ---------------------------------------------------------------------------------------------
@@ -351,6 +354,44 @@ local function newer(a, b)
   return false
 end
 
+-- Reads our source's "compatibility" (the first repository whose manifest has one).
+local function load_compatibility()
+  local compat = { tested = {}, replaced = {}, broken = {}, source = nil }
+  for _, repo in ipairs(PluginManager.repositories or {}) do
+    local f = repo.path and io.open(repo.path .. PATHSEP .. "manifest.json", "rb")
+    if f then
+      local text = f:read("*a")
+      f:close()
+      local ok, manifest = pcall(decode, text)
+      local c = ok and type(manifest) == "table" and manifest.compatibility
+      if type(c) == "table" then
+        for _, id in ipairs(type(c.tested) == "table" and c.tested or {}) do compat.tested[id] = true end
+        compat.replaced = type(c.replaced) == "table" and c.replaced or {}
+        compat.broken = type(c.broken) == "table" and c.broken or {}
+        compat.source = PluginManager.source_name(PluginManager.repository_url(repo))
+        break
+      end
+    end
+  end
+  PluginManager.compat = compat
+end
+
+---How an add-on of `type` from `source` (a source's short name, "local" or "built in")
+---stands with this fork's core: nil (ours, local, built in, or a color theme or font,
+---which only set style and fonts), "tested", "untested", "replaced" or "broken" (with the
+---manifest's note for those two).
+---@return string? status
+---@return string? note
+function PluginManager.compatibility(id, source, type)
+  local compat = PluginManager.compat
+  if source == "" or source == "local" or source == "built in" or source == compat.source then return nil end
+  if type == "color" or type == "font" then return nil end
+  if compat.replaced[id] then return "replaced", tostring(compat.replaced[id]) end
+  if compat.broken[id] then return "broken", tostring(compat.broken[id]) end
+  if compat.tested[id] then return "tested" end
+  return "untested"
+end
+
 ---Reads the add-ons and repositories from lpm (in a core thread). Returns true, or nil
 ---and the error.
 function PluginManager.refresh()
@@ -360,6 +401,7 @@ function PluginManager.refresh()
   if repos and repos.repositories then
     PluginManager.repositories = sync_repositories(repos.repositories)
   end
+  load_compatibility()
   local result, err = PluginManager.run({ "list" }, "Listing add-ons")
   if not result then
     PluginManager.refreshing = false
@@ -458,7 +500,54 @@ end
 ---------------------------------------------------------------------------------------------
 -- Actions (in core threads)
 
+-- Asks before installing an add-on that isn't known to work with this fork: a known broken
+-- one each time, an untested one the first time only (then never). Calls `install` if
+-- it's to go ahead; refuses one core replaces.
+local function check_install(id, install)
+  local addon = PluginManager.addons and PluginManager.addons[id]
+  local source = addon and PluginManager.source_name(addon.repository) or ""
+  local status, note = PluginManager.compatibility(id, source, addon and addon.type)
+  if status == "replaced" then
+    core.error("Not installing %s: replaced by %s", id, note)
+    return
+  end
+  local storage = require "core.storage"
+  local message
+  if status == "broken" then
+    message = string.format("%s is known not to work with this lite-xl: %s\n\nInstall it anyway?", id, note)
+  elseif status == "untested" and not storage.load("plugin_manager", "untested_warned") then
+    message = string.format("%s (from %s) hasn't been tested with this lite-xl, whose core differs "
+      .. "from upstream's (tabs, the bottom panel, splits, font scaling): add-ons from sources other "
+      .. "than ours may not work. If one misbehaves, turn it off or uninstall it in the Plugins list "
+      .. "(plugin-manager:show).\n\nThis is only asked once.", id, source)
+  end
+  if not message then return install() end
+  -- the nag view breaks lines only at \n
+  local lines = {}
+  for paragraph in (message .. "\n"):gmatch("(.-)\n") do
+    local line = ""
+    for word in paragraph:gmatch("%S+") do
+      if #line + #word + 1 > 100 and line ~= "" then table.insert(lines, line) line = word
+      else line = line == "" and word or line .. " " .. word end
+    end
+    table.insert(lines, line)
+  end
+  core.nag_view:show("Plugin Manager", table.concat(lines, "\n"), {
+    { text = "Install", default_yes = true },
+    { text = "Cancel", default_no = true },
+  }, function(item)
+    if item.text ~= "Install" then return end
+    if status == "untested" then storage.save("plugin_manager", "untested_warned", true) end
+    install()
+  end)
+end
+
 function PluginManager.install(id)
+  check_install(id, function() PluginManager.install_now(id) end)
+end
+
+---Installs `id` without asking (see PluginManager.install).
+function PluginManager.install_now(id)
   core.add_thread(function()
     local result, err = PluginManager.run({ "install", id }, "Installing " .. id)
     if not result then core.error("Can't install %s: %s", id, err) return end

@@ -101,13 +101,18 @@ upstream's `release/v2.1.x`. Additions to the editor:
   Uninstall, Reinstall, Turn On/Off, and Show Only From its source / its type), and
   there are commands for each (`plugin-manager:install`, `:uninstall`, `:enable`,
   `:disable`, `:upgrade`, `:refresh`, `:add-repository`, `:remove-repository`). The
-  header's chips filter the list by type, status, on/off and source; typing does
+  header's chips filter the list by type, status, on/off, tested and source; typing does
   too: words match names and descriptions, and the chips' tokens (`type:color`,
   `type:!color`, `status:installed|available|upgradable|builtin|added`,
   `source:<name>`, `on:off`; on is a plugin that loads or the color theme in use,
   `core.color_theme`) can be typed. The sources are lpm's repositories, or
   exactly those in `config.plugins.plugin_manager.repositories` (first first, with
-  the repositories their manifests pull in) when it's set. It runs
+  the repositories their manifests pull in) when it's set. Add-ons from other sources are marked
+  untested (`tested:no`) unless our `manifest.json`'s `compatibility` lists them
+  as tested;
+  installing the first one asks first, one listed as broken always does, and one
+  it says core replaces (as ephemeral_tabs) isn't installed. Color themes and fonts
+  aren't marked. It runs
   `lite-xl lpm` (or the lpm executable in `config.plugins.plugin_manager.lpm`) in
   the background, and offers a restart when a change needs one.
 * **Ctrl+P modes**, as in VS Code: `>` runs a command, `:` goes to a line, and
