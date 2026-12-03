@@ -55,32 +55,9 @@ function Dbgeng.default_symbol_path()
   return "srv*" .. cache .. "*https://msdl.microsoft.com/download/symbols"
 end
 
-local descriptions = {
-  ["breakpoint-hit"] = "Breakpoint",
-  ["end-stepping-range"] = "Step",
-  ["function-finished"] = "Stepped out",
-  ["interrupted"] = "Paused",
-}
-
-function Dbgeng:on_record(rec)
-  if rec.type == "exec" and rec.class == "stopped" then
-    local r = rec.results
-    if r.reason == "exited" then
-      self.exited = true
-      self.on_event("exited", { code = math.tointeger(tonumber(r["exit-code"])) or 0, description = r.description })
-    else
-      local description = r.description or descriptions[r.reason] or r.reason
-      if r.reason == "breakpoint-hit" and r.disp == "del" then description = "Reached line" end
-      self.on_event("stopped", {
-        reason = r.reason, description = description,
-        thread_id = tonumber(r["thread-id"]), frame = Gdb.frame_of(r.frame),
-        signal = r["signal-name"],
-      })
-    end
-    return
-  end
-  return Gdb.on_record(self, rec)
-end
+-- dbgeng-mi's stop records are gdb's, with descriptions of their own, and exit codes in
+-- decimal
+Dbgeng.exit_code_base = 10
 
 ---Starts dbgeng-mi on the program, stopped at its initial break.
 ---@param opts debug.launch_options
@@ -103,20 +80,14 @@ function Dbgeng:start(opts)
   table.insert(args, "--")
   table.insert(args, opts.program)
   for _, a in ipairs(opts.arguments or {}) do table.insert(args, a) end
-  local ok, proc = pcall(process.start, args, {
-    cwd = opts.cwd, env = opts.env, stderr = process.REDIRECT_STDOUT,
-  })
-  if not ok then return nil, "can't start " .. helper .. ": " .. tostring(proc) end
-  self.proc = proc
-  core.add_thread(function() self:read_loop() end)
+  local started, err = self:spawn(args, opts)
+  if not started then return nil, err end
 
   for _, glob in ipairs(opts.skip_files or {}) do self:ask("-lite-skip-file " .. mi.quote(glob)) end
-  local res, err = self:ask("-lite-launch")
+  local res
+  res, err = self:ask("-lite-launch")
   if not res then return nil, err end
-  for _, command in ipairs(opts.commands or {}) do
-    local done, cerr = self:cli(command)
-    if not done then self.on_event("output", { category = "log", text = command .. ": " .. cerr .. "\n" }) end
-  end
+  self:run_commands(opts.commands)
   return true
 end
 

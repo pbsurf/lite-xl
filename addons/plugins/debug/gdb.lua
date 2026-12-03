@@ -120,11 +120,14 @@ local function frame_of(t)
   }
 end
 
-Gdb.frame_of = frame_of
+-- the base of a stop record's exit-code (gdb's is octal)
+Gdb.exit_code_base = 8
 
+-- what a stop is called: the record's description (dbgeng-mi's), else from its reason
 local function stop_description(r)
   local reason = r.reason
-  if reason == "breakpoint-hit" then
+  if r.description then return r.description
+  elseif reason == "breakpoint-hit" then
     return r.disp == "del" and "Reached line" or "Breakpoint"
   elseif reason == "end-stepping-range" then return "Step"
   elseif reason == "function-finished" then
@@ -134,7 +137,7 @@ local function stop_description(r)
     if r["signal-name"] == "SIGINT" then return "Paused" end
     return (r["signal-name"] or "Signal") .. (r["signal-meaning"] and (": " .. r["signal-meaning"]) or "")
   elseif reason == "watchpoint-trigger" then return "Watchpoint"
-  elseif reason == nil then return "Paused"
+  elseif reason == nil or reason == "interrupted" then return "Paused"
   end
   return reason
 end
@@ -153,15 +156,17 @@ function Gdb:on_record(rec)
       if reason:find("^exited") then
         self.exited = true
         self.on_event("exited", {
-          code = tonumber(r["exit-code"] or "0", 8) or 0,
+          code = tonumber(r["exit-code"] or "0", self.exit_code_base) or 0,
           signal = r["signal-name"],
-          description = reason == "exited-signalled" and ("Killed by " .. (r["signal-name"] or "a signal")) or nil,
+          description = r.description
+            or reason == "exited-signalled" and ("Killed by " .. (r["signal-name"] or "a signal")) or nil,
         })
       else
         self.on_event("stopped", {
           reason = reason, description = stop_description(r),
           thread_id = tonumber(r["thread-id"]), frame = frame_of(r.frame),
-          signal = reason == "signal-received" and r["signal-name"] ~= "SIGINT" and r["signal-name"] or nil,
+          -- (gdb's with signal-received, dbgeng-mi's with exception-received)
+          signal = r["signal-name"] ~= "SIGINT" and r["signal-name"] or nil,
           -- a function finished: what it returned, and the gdb variable holding it
           return_value = r["return-value"], return_var = r["gdb-result-var"],
         })
@@ -171,6 +176,30 @@ function Gdb:on_record(rec)
     self.on_event("output", { category = rec.type, text = rec.text })
   elseif rec.type == "other" and rec.text ~= "" then
     self.on_event("output", { category = "log", text = rec.text .. "\n" })
+  end
+end
+
+---Starts the debugger, `args`, in opts.cwd with opts.env, and reads what it writes.
+---@param args string[]
+---@param opts debug.launch_options
+---@return boolean? ok
+---@return string? error
+function Gdb:spawn(args, opts)
+  local ok, proc = pcall(process.start, args, {
+    cwd = opts.cwd, env = opts.env, stderr = process.REDIRECT_STDOUT,
+  })
+  if not ok then return nil, "can't start " .. args[1] .. ": " .. tostring(proc) end
+  self.proc = proc
+  core.add_thread(function() self:read_loop() end)
+  return true
+end
+
+---Runs the launch's commands (console commands), reporting those that fail.
+---@param commands? string[]
+function Gdb:run_commands(commands)
+  for _, command in ipairs(commands or {}) do
+    local ok, err = self:cli(command)
+    if not ok then self.on_event("output", { category = "log", text = command .. ": " .. err .. "\n" }) end
   end
 end
 
@@ -184,12 +213,8 @@ function Gdb:start(opts)
   table.insert(args, "--args")
   table.insert(args, opts.program)
   for _, a in ipairs(opts.arguments or {}) do table.insert(args, a) end
-  local ok, proc = pcall(process.start, args, {
-    cwd = opts.cwd, env = opts.env, stderr = process.REDIRECT_STDOUT,
-  })
-  if not ok then return nil, "can't start " .. args[1] .. ": " .. tostring(proc) end
-  self.proc = proc
-  core.add_thread(function() self:read_loop() end)
+  local started, err = self:spawn(args, opts)
+  if not started then return nil, err end
 
   local setup = {
     "-gdb-set mi-async on",
@@ -211,12 +236,10 @@ function Gdb:start(opts)
   }, "\\n")
   self.has_whatis = self:cli('python exec("' .. python .. '")') ~= nil
   for _, glob in ipairs(opts.skip_files or {}) do self:cli("skip -gfi " .. glob) end
-  for _, command in ipairs(opts.commands or {}) do
-    local ok, err = self:cli(command)
-    if not ok then self.on_event("output", { category = "log", text = command .. ": " .. err .. "\n" }) end
-  end
+  self:run_commands(opts.commands)
   -- was the program loaded?
-  local res, err = self:ask("-file-list-exec-source-file")
+  local res
+  res, err = self:ask("-file-list-exec-source-file")
   if not res and err and err:find("No symbol table") then
     self.on_event("output", { category = "log", text = "No debugging symbols in " .. opts.program .. "\n" })
   end
