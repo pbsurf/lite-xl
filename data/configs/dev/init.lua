@@ -45,9 +45,8 @@ config.plugin_keys = {
 
 -- light theme, matching Qt Creator (addons/colors/qtcreator.lua in lite-xl):
 core.reload_module("colors.qtcreator")
--- the header bar (the title bar, borderless) as xfwm4 draws the other windows'
--- (~/.themes/Default-dark-active): Breeze Dark's window colors while focused,
--- Breeze's (the GTK theme's) while not
+-- the header bar (the title bar, borderless): Breeze Dark's window colors while
+-- focused, Breeze's while not
 style.headerbar = { common.color "#31363b" }
 style.headerbar_text = { common.color "#fcfcfc" }
 style.headerbar_dim = { common.color "#a1a9b1" }
@@ -56,11 +55,6 @@ style.headerbar_inactive = { common.color "#eff0f1" }
 style.gutter_gap = math.floor(style.padding.x / 4)
 
 --------------------------- Key bindings -------------------------------------
-
--- key binding:
--- keymap.add { ["ctrl+escape"] = "core:quit" }
-
--- pass 'true' for second parameter to overwrite an existing binding
 
 -- ctrl+tab cycles the current split's tabs in most-recently-used order
 -- (tab_switcher plugin), as in VS Code: each tab press switches one tab further
@@ -92,6 +86,7 @@ keymap.add { ["f9"] = "spell-check:toggle" }
 
 -- The first of these that's installed (Menlo isn't free, so it's not part of this config;
 -- Meslo LG XS is its Windows stand-in, in the system or the user's fonts), else the default
+local menlo
 local code_fonts = {
   (os.getenv("XDG_DATA_HOME") or HOME .. "/.local/share") .. "/fonts/Menlo-Regular.ttf",
   HOME .. "/.fonts/Menlo-Regular.ttf",
@@ -101,6 +96,7 @@ local code_fonts = {
 for _, path in ipairs(code_fonts) do
   if system.get_file_info(path) then
     style.code_font = renderer.font.load(path, 12)
+    menlo = true
     break
   end
 end
@@ -133,40 +129,7 @@ style.code_font = with_fallbacks(style.code_font, {
   windows_fonts .. "seguisym.ttf",
 })
 
--- customize fonts:
--- style.font = renderer.font.load(DATADIR .. "/fonts/FiraSans-Regular.ttf", 14)
--- style.code_font = renderer.font.load(DATADIR .. "/fonts/JetBrainsMono-Regular.ttf", 14)
---
--- DATADIR is the location of the installed Lite XL Lua code, default color
--- schemes and fonts.
--- USERDIR is the location of the Lite XL configuration directory.
---
--- font names used by lite:
--- style.font          : user interface
--- style.big_font      : big text in welcome screen
--- style.icon_font     : icons
--- style.icon_big_font : toolbar icons
--- style.code_font     : code
---
--- the function to load the font accept a 3rd optional argument like:
---
--- {antialiasing="grayscale", hinting="full", bold=true, italic=true, underline=true, smoothing=true, strikethrough=true}
---
--- possible values are:
--- antialiasing: grayscale, subpixel
--- hinting: none, slight, full
--- bold: true, false
--- italic: true, false
--- underline: true, false
--- smoothing: true, false
--- strikethrough: true, false
-
------------------------------- Plugins ----------------------------------------
-
--- disable plugin loading setting config entries:
-
--- disable plugin detectindent, otherwise it is enabled by default:
--- config.plugins.detectindent = false
+------------------------------ Settings ---------------------------------------
 
 -- The scale is the desktop's (its scale setting), or LITE_SCALE; set one here with
 -- config.scale = 2.0
@@ -200,16 +163,17 @@ config.plugins.autocomplete.symbols_on_typing = false
 config.plugins.bracketmatch.style = "block"
 config.plugins.bracketmatch.color_char = true
 
--- terminal plugin: colors of the system terminal (urxvt: white on black, its
--- default palette), shown as given (no contrast adjustment)
+-- terminal plugin: an xterm's colors (white on black, its palette), shown as given
+-- (no contrast adjustment)
 config.plugins.terminal.background = { common.color "#000000" }
 config.plugins.terminal.text = { common.color "#ffffff" }
 config.plugins.terminal.minimum_contrast_ratio = 0
--- compact like urxvt: 13 px cells for the same 24 px Menlo, whose advance is 14.45 px
--- (urxvt's letterSpace -3 applies to cells sized by the widest ASCII glyph, 16 px)
-config.plugins.terminal.letter_spacing = (13 - 14.45) / 24
--- and 29 px rows (Menlo's line height here is 27 px)
-config.plugins.terminal.line_spacing = 2 / 24
+if menlo then
+  -- compact, as urxvt's letterSpace -3: 13 px cells for Menlo at 24 px, whose advance
+  -- is 14.45 px; and 29 px rows (its line height is 27 px)
+  config.plugins.terminal.letter_spacing = (13 - 14.45) / 24
+  config.plugins.terminal.line_spacing = 2 / 24
+end
 -- ANSI colors 0-15 (black red green yellow blue magenta cyan white, then bright),
 -- changed in place once the plugin has loaded: setting `colors` would replace all
 -- 256 (16-255 are the standard xterm cube and grays)
@@ -238,9 +202,9 @@ local function server(name, setup)
 end
 
 -- clangd for C/C++ (lsp plugin).
--- Limited for a 2-core, swapless machine: one worker thread (background
--- indexing ran two in parallel and exhausted memory on ~/maps/explore),
--- low-priority indexing, and preambles on disk rather than in memory.
+-- Easy on memory, for small machines and large projects: one worker thread
+-- (background indexing with two exhausted 8 GB on a 2-core machine without
+-- swap), low-priority indexing, and preambles on disk rather than in memory.
 -- No #include added when accepting a completion: missing includes are added on
 -- request, with the "Add #include" fix (ctrl+. on the error, lsp:code-actions).
 server("clangd", function(clangd)
@@ -253,15 +217,15 @@ server("clangd", function(clangd)
   if PLATFORM == "Linux" then
     -- glibc builds only: clangd elsewhere (Windows) rejects it and exits
     table.insert(command, "--malloc-trim")
-    -- lets clangd ask g++ for its include paths: ~/.config/clangd/config.yaml
-    -- makes g++ the compiler for C++ files, so clangd sees the libstdc++ the
-    -- build uses rather than the newest GCC's, which clang picks
+    -- lets clangd ask g++ for its include paths, where the compile commands (or a
+    -- clangd config's CompileFlags.Compiler) say g++, so that it sees the libstdc++
+    -- the build uses rather than the newest GCC's, which clang picks
     table.insert(command, "--query-driver=/usr/bin/*g++*")
   end
   -- one malloc arena: with glibc's default (one per thread, up to 8 per core),
-  -- memory each thread's parsing and indexing freed stays in its arena, and
-  -- clangd on ~/maps/explore held 1.15 GB for 300 MB in use; with one, 510 MB,
-  -- as fast (-j=1: one busy thread). Other allocators ignore it.
+  -- memory each thread's parsing and indexing freed stays in its arena (clangd held
+  -- 1.15 GB for 300 MB in use; with one, 510 MB, as fast: -j=1 is one busy
+  -- thread). Other allocators ignore it.
   lspconfig.clangd.setup { command = command, env = { MALLOC_ARENA_MAX = "1" } }
 end)
 
@@ -279,20 +243,14 @@ end
 
 ---------------------------- Miscellaneous -------------------------------------
 
--- modify list of files to ignore when indexing the project:
--- config.ignore_files = {
---   -- folders
---   "^%.svn/",        "^%.git/",   "^%.hg/",        "^CVS/", "^%.Trash/", "^%.Trash%-.*/",
---   "^node_modules/", "^%.cache/", "^__pycache__/",
---   -- files
---   "%.pyc$",         "%.pyo$",       "%.exe$",        "%.dll$",   "%.obj$", "%.o$",
---   "%.a$",           "%.lib$",       "%.so$",         "%.dylib$", "%.ncb$", "%.sdf$",
---   "%.suo$",         "%.pdb$",       "%.idb$",        "%.class$", "%.psd$", "%.db$",
---   "^desktop%.ini$", "^%.DS_Store$", "^%.directory$",
--- }
-
 config.max_project_files = 20000
-config.ignore_files = { "^build$", "^%." }
+-- not in the project's files: build directories and dotfiles (.git, .venv, ...), as
+-- well as the defaults (once: this runs again on a reload)
+for _, pattern in ipairs({ "^build$", "^%." }) do
+  local found = false
+  for _, p in ipairs(config.ignore_files) do found = found or p == pattern end
+  if not found then table.insert(config.ignore_files, pattern) end
+end
 
 config.line_limit = 110
 config.highlight_current_line = false
@@ -302,9 +260,3 @@ config.fit_tab_width = true
 
 config.force_scrollbar_status = "expanded"
 config.disabled_transitions.scroll = true  -- scroll instantly, no ease-out
-
--- Remaining issues --
--- * Markers (Bookmarks) needs a view showing all bookmarks in project
---  * maybe start from https://github.com/drmargarido/TodoTreeView/blob/master/todotreeview-xl.lua
--- * Build:
---  * wrap text in Build Messages; allow viewing even if successful
