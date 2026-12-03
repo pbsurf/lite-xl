@@ -39,6 +39,19 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)   # gnu11
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# MSVC: the C/C++ runtime linked statically (/MT), in lite-xl.exe, the native modules and
+# dbgeng-mi.exe alike, so a package needs no VC++ Redistributable (dbgeng-mi.exe, in the debug
+# plugin's directory, wouldn't find runtime DLLs beside lite-xl.exe anyway). Every library
+# linked into one binary must use the same runtime: the fetched dependencies too, whose old
+# cmake_minimum_required (freetype, pcre2) leaves CMP0091 unset, hence its default here.
+if(MSVC)
+  option(LITE_STATIC_RUNTIME "Link the MSVC runtime statically" ON)
+  if(LITE_STATIC_RUNTIME)
+    set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  endif()
+endif()
+
 option(LITE_PORTABLE "Portable install layout (always on for Windows)" OFF)
 option(LITE_USE_SDL_RENDERER "Use the SDL renderer (always on for macOS)" OFF)
 # Linux: the distribution's libraries (shared) are maintained and patched for the system,
@@ -553,4 +566,35 @@ endforeach()
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/start.lua" DESTINATION "${lite_datadir}/core")
 if(LITE_BUILTIN_LPM)
   install(FILES lpm/src/lpm.lua lpm/src/tools.lua DESTINATION "${lite_datadir}/lpm")
+endif()
+
+# Our add-ons, all of them, into data/addons: an opt-in add-on directory (core adds it; none
+# loads unless config.addons lists it or the plugin manager turns it on), with the native
+# modules built above in their plugins' directories, and our manifest.json (descriptions,
+# versions and the compatibility list, for the plugin manager). Not their sources, build
+# files, screenshots or the scripts that made their fonts.
+option(LITE_INSTALL_ADDONS "Install our add-ons into data/addons" ON)
+if(LITE_INSTALL_ADDONS)
+  set(_addons_dest "${lite_datadir}/addons")
+  install(DIRECTORY addons/ DESTINATION "${_addons_dest}"
+    PATTERN "*.c" EXCLUDE PATTERN "*.cpp" EXCLUDE PATTERN "*.h" EXCLUDE
+    PATTERN "meson.build" EXCLUDE PATTERN "screenshots" EXCLUDE
+    PATTERN "make_icons.py" EXCLUDE PATTERN "generate-fonts.py" EXCLUDE)
+  install(FILES manifest.json DESTINATION "${_addons_dest}")
+  install(TARGETS libterminal
+    LIBRARY DESTINATION "${_addons_dest}/plugins/terminal"
+    RUNTIME DESTINATION "${_addons_dest}/plugins/terminal")
+  if(WIN32 AND LITE_CONPTY)
+    install(FILES ${_conpty_files} DESTINATION "${_addons_dest}/plugins/terminal")
+  endif()
+  if(TARGET dbgeng_mi)
+    install(TARGETS dbgeng_mi RUNTIME DESTINATION "${_addons_dest}/plugins/debug")
+  endif()
+  if(LITE_SPELLCHECK)
+    install(TARGETS hunspell_module
+      LIBRARY DESTINATION "${_addons_dest}/plugins/spellcheck"
+      RUNTIME DESTINATION "${_addons_dest}/plugins/spellcheck")
+    install(FILES "${hunspell_SOURCE_DIR}/COPYING.MPL" DESTINATION "${lite_docdir}"
+      RENAME hunspell-COPYING.MPL)
+  endif()
 endif()

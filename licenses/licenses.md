@@ -48,6 +48,15 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## Hunspell (the spellcheck plugin's module)
+
+https://github.com/hunspell/hunspell, version 1.7.2, unmodified, built into the spellcheck
+plugin's hunspell module. Hunspell is tri-licensed under the MPL 1.1, the GPL 2 and the
+LGPL 2.1; it is used here under the Mozilla Public License 1.1 (doc/hunspell-COPYING.MPL), and
+its source is available at the address above.
+
+By László Németh, on Kevin Hendricks' MySpell, and the Hunspell contributors (its AUTHORS file).
+
 ## Fira Sans
 
 Digitized data copyright (c) 2012-2015, The Mozilla Foundation and Telefonica S.A.
