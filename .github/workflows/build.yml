@@ -36,7 +36,7 @@ jobs:
           entrypoint: /entrypoint.sh
           args: |
             cmake --version
-            bash scripts/release-linux.sh --no-addons --no-appimage --debug
+            bash scripts/release-linux.sh --no-appimage --debug
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v5

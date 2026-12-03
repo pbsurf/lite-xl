@@ -107,9 +107,7 @@ jobs:
           name: Linux Artifacts
           path: |
             lite-xl-${{ env.INSTALL_REF }}-linux-x86_64-portable.tar.gz
-            lite-xl-${{ env.INSTALL_REF }}-addons-linux-x86_64-portable.tar.gz
             LiteXL-${{ env.INSTALL_REF }}-x86_64.AppImage
-            LiteXL-${{ env.INSTALL_REF }}-addons-x86_64.AppImage
 
   build_macos:
     name: macOS
@@ -138,7 +136,6 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "INSTALL_REF=${{ needs.release.outputs.version }}" >> "$GITHUB_ENV"
           echo "INSTALL_NAME=lite-xl-${{ needs.release.outputs.version }}-macos-${{ matrix.config.arch }}" >> "$GITHUB_ENV"
-          echo "INSTALL_NAME_ADDONS=lite-xl-${{ needs.release.outputs.version }}-addons-macos-${{ matrix.config.arch }}" >> "$GITHUB_ENV"
 
       - name: Checkout code
         uses: actions/checkout@v4
@@ -161,7 +158,6 @@ jobs:
       - name: Create DMG Image
         run: |
           bash scripts/package.sh --version ${INSTALL_REF} --debug --dmg --release
-          bash scripts/package.sh --version ${INSTALL_REF} --debug --addons --dmg --release
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
@@ -169,7 +165,6 @@ jobs:
           name: macOS DMG Images (${{ matrix.config.arch }})
           path: |
             ${{ env.INSTALL_NAME }}.dmg
-            ${{ env.INSTALL_NAME_ADDONS }}.dmg
 
   build_macos_universal:
     name: macOS (Universal)
@@ -188,7 +183,6 @@ jobs:
         run: |
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "INSTALL_BASE=lite-xl-${{ needs.release.outputs.version }}-macos" >> "$GITHUB_ENV"
-          echo "INSTALL_BASE_ADDONS=lite-xl-${{ needs.release.outputs.version }}-addons-macos" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@v4
 
@@ -210,15 +204,13 @@ jobs:
 
       - name: Prepare DMG Images
         run: |
-          mkdir -p dmgs-addons dmgs-normal
+          mkdir -p dmgs-normal
           mv -v "${{ steps.download.outputs.download-path }}/$INSTALL_BASE-"{x86_64,arm64}.dmg dmgs-normal
-          mv -v "${{ steps.download.outputs.download-path }}/$INSTALL_BASE_ADDONS-"{x86_64,arm64}.dmg dmgs-addons
 
       - name: Create Universal DMGs
         run: |
           bash --version
           bash scripts/make-universal-binaries.sh dmgs-normal "$INSTALL_BASE-universal"
-          bash scripts/make-universal-binaries.sh dmgs-addons "$INSTALL_BASE_ADDONS-universal"
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
@@ -226,7 +218,6 @@ jobs:
           name: macOS DMG Images (Universal)
           path: |
             ${{ env.INSTALL_BASE }}-universal.dmg
-            ${{ env.INSTALL_BASE_ADDONS }}-universal.dmg
 
   # the CMake build with MSVC, every dependency built statically (CMakeLists.txt); x86_64
   build_windows_msvc:
@@ -242,7 +233,6 @@ jobs:
         run: |
           echo "INSTALL_REF=${{ needs.release.outputs.version }}" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           echo "INSTALL_NAME=lite-xl-${{ needs.release.outputs.version }}-windows-x86_64" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          echo "INSTALL_NAME_ADDONS=lite-xl-${{ needs.release.outputs.version }}-addons-windows-x86_64" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1
@@ -271,27 +261,13 @@ jobs:
           7z a -mx=9 "${env:INSTALL_NAME}.zip" lite-xl
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /dArch=x64compatible /O"$PWD" /F"LiteXL-${env:INSTALL_REF}-x86_64-setup" build\scripts\innosetup.iss
 
-      - name: Add Addons
-        shell: bash
-        run: |
-          source scripts/common.sh
-          addons_download build
-          addons_install build lite-xl/data
-
-      - name: Package With Addons
-        run: |
-          7z a -mx=9 "${env:INSTALL_NAME_ADDONS}.zip" lite-xl
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /dArch=x64compatible /O"$PWD" /F"LiteXL-${env:INSTALL_REF}-addons-x86_64-setup" build\scripts\innosetup.iss
-
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: Windows Builds (MSVC)
           path: |
             ${{ env.INSTALL_NAME }}.zip
-            ${{ env.INSTALL_NAME_ADDONS }}.zip
             LiteXL-${{ env.INSTALL_REF }}-x86_64-setup.exe
-            LiteXL-${{ env.INSTALL_REF }}-addons-x86_64-setup.exe
 
   upload_artifacts:
     name: Upload Release Artifacts
