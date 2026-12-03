@@ -606,7 +606,7 @@ function PluginView:open_menu(button)
     local active = {}
     if current and not current.negated then for _, v in ipairs(current) do active[v] = true end end
     local items = {
-      { text = "all", active = current == nil, keep_open = false,
+      { text = "all", active = current == nil, info = current == nil and "✓" or "", keep_open = false,
         command = function() view:choose(group, nil) end },
       ContextMenu.DIVIDER,
     }
@@ -614,7 +614,7 @@ function PluginView:open_menu(button)
       table.insert(items, {
         text = gv[2],
         active = active[gv[1]] or false,
-        info = group.multiple and (active[gv[1]] and "[x]" or "[ ]") or "",
+        info = active[gv[1]] and "✓" or "",
         keep_open = group.multiple,
         command = function() view:choose(group, gv[1]) end,
       })
