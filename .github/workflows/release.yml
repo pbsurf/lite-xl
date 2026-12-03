@@ -260,8 +260,9 @@ jobs:
           # CMake and Ninja from Visual Studio, on PATH in its developer environment
           cmake --version
           ninja --version
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLITE_SPELLCHECK=OFF
-          cmake --build build --target lite-xl
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          # every target: the install has our add-ons' native modules in data/addons
+          cmake --build build
 
       # the installers package lite-xl\ (build\scripts\innosetup.iss, configured by CMake)
       - name: Package

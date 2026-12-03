@@ -2,6 +2,7 @@ name: CI
 
 # Pushes and PRs build Linux x86_64 and Windows x86_64 (MSVC). The other platforms
 # (macOS, Windows MSYS2) build only when started by hand with "all_platforms" checked.
+# A push to master that builds on both then updates the "nightly" pre-release (job nightly).
 
 on:
   push:
@@ -196,3 +197,57 @@ jobs:
           name: lite-xl-windows-x86_64-msys2
           path: lite-xl-windows-x86_64.zip
           compression-level: 0
+
+  # The "nightly" pre-release: the Linux and Windows (MSVC) packages of master's latest
+  # commit, under fixed names (lite-xl-windows-x64.zip, lite-xl-linux-x86_64.tar.gz), and
+  # the nightly tag moved to it. One at a time, and a build that's no longer master's head
+  # when its turn comes publishes nothing (a later push's would otherwise be replaced by
+  # an earlier one's that finished after it). The tag is pushed with GITHUB_TOKEN, which
+  # starts no workflow.
+  nightly:
+    name: Nightly release
+    needs: [build_linux, build_windows_msvc]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: nightly
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Download Artifacts
+        uses: actions/download-artifact@v6
+        with:
+          pattern: lite-xl-*
+          merge-multiple: true
+          path: artifacts
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --quiet origin master
+          if [ "$(git rev-parse FETCH_HEAD)" != "$GITHUB_SHA" ]; then
+            echo "master has moved on from $GITHUB_SHA: not publishing"
+            exit 0
+          fi
+          mkdir assets
+          cp artifacts/lite-xl-windows-x86_64-msvc.zip assets/lite-xl-windows-x64.zip
+          cp artifacts/lite-xl-linux-x86_64-portable.tar.gz assets/lite-xl-linux-x86_64.tar.gz
+          git tag -f nightly "$GITHUB_SHA"
+          git push -f origin refs/tags/nightly
+          notes="Built from master at ${GITHUB_SHA:0:8} ($(git log -1 --format=%cs "$GITHUB_SHA")): $(git log -1 --format=%s "$GITHUB_SHA")
+
+          Unpack and run lite-xl (lite-xl.exe). Our add-ons are in data/addons, none on unless a
+          config turns it on (config.addons) or the plugin manager does (plugin-manager:show).
+          Our config: https://github.com/pbsurf/lite-xl-config (put it in lite-xl/user)."
+          if gh release view nightly > /dev/null 2>&1; then
+            gh release edit nightly --prerelease --title "Nightly" --notes "$notes"
+          else
+            gh release create nightly --prerelease --title "Nightly" --notes "$notes" --verify-tag
+          fi
+          gh release upload nightly assets/* --clobber

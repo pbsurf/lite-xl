@@ -40,8 +40,10 @@ build_dir=build-release
 cmake -S . -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON \
   -DLITE_SYSTEM_SDL=OFF -DLITE_SYSTEM_FREETYPE=OFF -DLITE_SYSTEM_PCRE2=OFF \
-  -DLITE_LPM=OFF -DLITE_SPELLCHECK=OFF
-cmake --build "$build_dir" --target lite-xl
+  -DLITE_LPM=OFF
+# every target: the install has our add-ons' native modules (libterminal, hunspell) in
+# data/addons
+cmake --build "$build_dir"
 
 # install <dest dir> <portable: ON|OFF> [prefix]: the editor, stripped, into <dest dir>
 install_to() {
