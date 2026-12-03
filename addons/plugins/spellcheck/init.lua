@@ -16,7 +16,7 @@ local ContextMenu = require "core.contextmenu"
 local shapes = require "libraries.shapes"
 
 -- the dictionary used unless configured: en_US in the user dir's dictionaries/ (where
--- lite-xl's InstallAddons.cmake puts it), else the system's (Linux)
+-- spellcheck downloads it, offering to when there's none), else the system's (Linux)
 local user_en_US = USERDIR .. PATHSEP .. "dictionaries" .. PATHSEP .. "en_US"
 local default_dictionary = system.get_file_info(user_en_US .. ".dic") and user_en_US
   or "/usr/share/hunspell/en_US"
@@ -69,13 +69,92 @@ local load_error
 -- were found with (its symbols are skipped)
 local caches = setmetatable({}, { __mode = "k" })
 
-local function get_checker()
+---------------------------------------------------------------------------------------------
+-- The en_US dictionary, downloaded into the user dir when there's none: SCOWL's (2020.12.07,
+-- as Debian's hunspell-en-us) from LibreOffice's dictionaries, at a fixed commit (over
+-- HTTPS); with its README (the license).
+
+local DICTIONARY_URL = "https://raw.githubusercontent.com/LibreOffice/dictionaries/4fa94195b8136364dd40bf2b0366a0fe32058899/en/"
+local DICTIONARY_FILES = { "en_US.aff", "en_US.dic", "README_en_US.txt" }
+
+-- Downloads the files into the user dir's dictionaries/ (in a core thread); true, or nil
+-- and the error.
+local function download_dictionary()
+  local dir = USERDIR .. PATHSEP .. "dictionaries"
+  common.mkdirp(dir)
+  for _, name in ipairs(DICTIONARY_FILES) do
+    local dest = dir .. PATHSEP .. name
+    local part = dest .. ".part"
+    local ok, proc = pcall(process.start, { "curl", "-fsSL", "--retry", "2", "-o", part, DICTIONARY_URL .. name })
+    if not ok then return nil, "can't run curl: " .. tostring(proc) end
+    while proc:running() do coroutine.yield(0.1) end
+    if proc:returncode() ~= 0 then
+      local err = proc:read_stderr(4096) or ""
+      os.remove(part)
+      return nil, string.format("curl failed for %s (%d): %s", name, proc:returncode(), err:gsub("%s+$", ""))
+    end
+    local info = system.get_file_info(part)
+    if not info or info.size == 0 then
+      os.remove(part)
+      return nil, name .. " came empty"
+    end
+    os.remove(dest)
+    local renamed, err = os.rename(part, dest)
+    if not renamed then return nil, err end
+  end
+  return true
+end
+
+local offering, declined = false, false
+local get_checker
+
+-- Offers to download the en_US dictionary; on_ready() once it's there and loaded. Not
+-- offered again this session once declined, except when asked for (on_ready: a toggle).
+local function offer_dictionary(on_ready)
+  if offering or (declined and not on_ready) then return end
+  offering = true
+  core.nag_view:show("Spell Check",
+    "Spell check has no dictionary (none in " .. common.home_encode(USERDIR .. PATHSEP .. "dictionaries")
+      .. ", nor the system's).\nDownload the en_US one there (SCOWL's, from LibreOffice's dictionaries, 0.5 MB)?", {
+    { text = "Download", default_yes = true },
+    { text = "Not now", default_no = true },
+  }, function(item)
+    if item.text ~= "Download" then
+      offering, declined = false, true
+      return
+    end
+    core.add_thread(function()
+      local task = core.add_task and core.add_task("Downloading the en_US dictionary")
+      local ok, err = download_dictionary()
+      if task then task:done() end
+      offering = false
+      if not ok then
+        core.error("Spell check: can't download the dictionary: %s", err)
+        return
+      end
+      core.log("Spell check: downloaded the en_US dictionary into %s", common.home_encode(USERDIR .. PATHSEP .. "dictionaries"))
+      if config.plugins.spellcheck.dictionary == default_dictionary then
+        config.plugins.spellcheck.dictionary = user_en_US
+      end
+      default_dictionary = user_en_US
+      if get_checker() and on_ready then on_ready() end
+      core.redraw = true
+    end)
+  end)
+end
+
+function get_checker(on_ready)
   if checker or load_error then return checker end
   local ok, hunspell = pcall(require, "plugins.spellcheck.hunspell")
   if not ok then
     load_error = "native module missing (built by lite-xl's meson or CMake build): " .. hunspell
   else
     local dict = config.plugins.spellcheck.dictionary
+    if dict == default_dictionary and not (system.get_file_info(dict .. ".aff") and system.get_file_info(dict .. ".dic")) then
+      -- the default one, not there: offered for download (nothing loaded yet)
+      offer_dictionary(on_ready)
+      return nil
+    end
     checker, load_error = hunspell.new(dict .. ".aff", dict .. ".dic")
   end
   if not checker then
@@ -219,7 +298,11 @@ end
 
 command.add("core.docview", {
   ["spell-check:toggle"] = function(dv)
-    if not dv.doc.spellcheck and not get_checker() then return end
+    if not dv.doc.spellcheck and not get_checker(function()
+      -- the dictionary downloaded: on, as asked
+      dv.doc.spellcheck = true
+      core.redraw = true
+    end) then return end
     dv.doc.spellcheck = not dv.doc.spellcheck
     core.redraw = true
   end,

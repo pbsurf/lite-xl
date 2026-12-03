@@ -366,11 +366,11 @@ if(WIN32)
 endif()
 
 #===============================================================================
-# Native parts of our add-ons, built into <build>/addons/plugins/<plugin> (not installed), so
-# that <build>/addons is a directory of add-ons for core.add_addon_dir, with the module where
-# package.cpath finds it as <module>.<arch_tuple>.<so|dll|lib> (InstallAddons.cmake copies it
-# into the installed plugin instead, with COPY).  They don't link Lua: lite_xl_plugin_api.h finds it
-# in the executable.
+# Native parts of our add-ons, built into <build>/addons/plugins/<plugin>, so that
+# <build>/addons is a directory of add-ons for core.add_addon_dir, with the module where
+# package.cpath finds it as <module>.<arch_tuple>.<so|dll|lib>; installed into their plugins'
+# directories in data/addons (below).  They don't link Lua: lite_xl_plugin_api.h finds it in
+# the executable.
 #===============================================================================
 if(WIN32)
   set(module_ext dll)
@@ -450,7 +450,7 @@ if(WIN32 AND MSVC)
 endif()
 
 # spellcheck's hunspell module, with hunspell (C++) fetched and built statically into it.
-# Dictionaries aren't part of it: InstallAddons.cmake downloads en_US into the user dir.
+# Dictionaries aren't part of it: the plugin offers to download en_US into the user dir.
 option(LITE_SPELLCHECK "Build the spellcheck plugin's hunspell module" ON)
 if(LITE_SPELLCHECK)
   enable_language(CXX)
@@ -493,8 +493,8 @@ endif()
 # lpm, the plugin manager scripts/lpm runs, as in lpm/meson.build: built into <build>/lpm (not
 # installed), against the system's libgit2, libzip, mbedtls, zlib and liblzma (pkg-config).
 # It loads lpm/src/lpm.lua from the source tree when it starts, so edits to it need no
-# rebuild. AUTO: skipped when a dependency is missing; not on Windows, which uses
-# InstallAddons.cmake instead.
+# rebuild. AUTO: skipped when a dependency is missing; not on Windows (`lite-xl lpm` is
+# lpm there, LITE_BUILTIN_LPM).
 #===============================================================================
 set(LITE_LPM AUTO CACHE STRING "Build lpm: ON, OFF or AUTO (when its dependencies are found)")
 if(NOT WIN32 AND NOT LITE_LPM STREQUAL "OFF")
