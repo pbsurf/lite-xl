@@ -1500,7 +1500,10 @@ function core.plugin_opt_in(name)
   return opt_in_plugins[name] == true
 end
 
-local function listed_in_config(name)
+---Whether config.addons lists add-on `name`.
+---@param name string
+---@return boolean
+function core.addon_listed(name)
   if type(config.addons) ~= "table" then return false end
   for _, id in ipairs(config.addons) do
     if id == name then return true end
@@ -1517,7 +1520,7 @@ end
 function core.plugin_enabled(name)
   if core.plugins_disabled_by_config[name] then return false, "config" end
   if core.plugin_state[name] == false then return false, "manager" end
-  if opt_in_plugins[name] and core.plugin_state[name] ~= true and not listed_in_config(name) then
+  if opt_in_plugins[name] and core.plugin_state[name] ~= true and not core.addon_listed(name) then
     return false, "opt_in"
   end
   return true

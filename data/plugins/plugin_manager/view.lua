@@ -219,7 +219,7 @@ local function status_text(row)
   if not is_present_plugin(row) then return text .. compat end
   local enabled, by = core.plugin_enabled(row.id)
   local loaded = package.loaded["plugins." .. row.id] ~= nil
-  local on = row.status == "included" and PluginManager.in_config(row.id) and ", on (config)" or ", on"
+  local on = row.status == "included" and core.addon_listed(row.id) and ", on (config)" or ", on"
   text = text .. (enabled and on or (by == "config" and ", off (user module)" or ", off"))
   if enabled ~= loaded and PluginManager.changed[row.id] then
     text = text .. " *" -- turned on or off this session: from the next start
@@ -544,8 +544,8 @@ function PluginView:draw()
   elseif not PluginManager.addons then state = "Not listed yet"
   else state = string.format("%d of %d", #self.rows, #self.all_rows) end
   x = common.draw_text(font, PluginManager.error and style.error or style.dim, "   " .. state, "left", x, ty, 0, lh)
-  local hint = #PluginManager.pending > 0 and "Restart to apply the changes" or "Enter or right click: actions"
-  local hint_color = #PluginManager.pending > 0 and style.accent or style.dim
+  local hint = PluginManager.restart_pending and "Restart to apply the changes" or "Enter or right click: actions"
+  local hint_color = PluginManager.restart_pending and style.accent or style.dim
   local hint_w = font:get_width(hint)
   if x + style.padding.x * 2 + hint_w < hx + self.size.x - style.padding.x then
     common.draw_text(font, hint_color, hint, "right", hx, ty, self.size.x - style.padding.x, lh)

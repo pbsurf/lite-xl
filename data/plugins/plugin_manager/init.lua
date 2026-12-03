@@ -18,6 +18,9 @@ local core = require "core"
 local common = require "core.common"
 local config = require "core.config"
 local command = require "core.command"
+local json = require "libraries.json"
+
+local decode = json.decode
 
 config.plugins.plugin_manager = common.merge({
   -- an lpm executable to use instead of lite-xl's own (nil: `lite-xl lpm`)
@@ -40,9 +43,8 @@ local PluginManager = {
   repositories = nil,
   ---the error of the last refresh, if it failed
   error = nil,
-  ---changes made this session that need a restart, as messages
-  ---@type string[]
-  pending = {},
+  ---whether changes made this session need a restart
+  restart_pending = false,
   ---plugins turned on or off this session, by name: true
   ---@type table<string, boolean>
   changed = {},
@@ -56,92 +58,6 @@ local PluginManager = {
 }
 
 ---------------------------------------------------------------------------------------------
--- JSON (lpm's output): a decoder for what lpm writes
-
-local decode
-do
-  local escapes = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
-  local function err(str, i, what) error(string.format("bad JSON at %d: %s", i, what), 0) end
-  local function skip(str, i) return str:find("[^ \t\r\n]", i) or #str + 1 end
-  local value
-  local function string_at(str, i) -- i at the opening quote
-    local parts, j = {}, i + 1
-    while true do
-      local k = str:find('["\\]', j)
-      if not k then err(str, i, "unterminated string") end
-      parts[#parts + 1] = str:sub(j, k - 1)
-      if str:sub(k, k) == '"' then return table.concat(parts), k + 1 end
-      local c = str:sub(k + 1, k + 1)
-      if c == "u" then
-        local code = tonumber(str:sub(k + 2, k + 5), 16) or err(str, k, "bad \\u escape")
-        local next_k = k + 6
-        if code >= 0xD800 and code <= 0xDBFF and str:sub(next_k, next_k + 1) == "\\u" then
-          local low = tonumber(str:sub(next_k + 2, next_k + 5), 16)
-          if low and low >= 0xDC00 and low <= 0xDFFF then
-            code = 0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00)
-            next_k = next_k + 6
-          end
-        end
-        parts[#parts + 1] = utf8.char(code)
-        j = next_k
-      else
-        parts[#parts + 1] = escapes[c] or err(str, k, "bad escape")
-        j = k + 2
-      end
-    end
-  end
-  function value(str, i)
-    i = skip(str, i)
-    local c = str:sub(i, i)
-    if c == "{" then
-      local t = {}
-      i = skip(str, i + 1)
-      if str:sub(i, i) == "}" then return t, i + 1 end
-      while true do
-        if str:sub(i, i) ~= '"' then err(str, i, "expected a key") end
-        local key
-        key, i = string_at(str, i)
-        i = skip(str, i)
-        if str:sub(i, i) ~= ":" then err(str, i, "expected ':'") end
-        t[key], i = value(str, i + 1)
-        i = skip(str, i)
-        c = str:sub(i, i)
-        if c == "}" then return t, i + 1 end
-        if c ~= "," then err(str, i, "expected ',' or '}'") end
-        i = skip(str, i + 1)
-      end
-    elseif c == "[" then
-      local t = {}
-      i = skip(str, i + 1)
-      if str:sub(i, i) == "]" then return t, i + 1 end
-      while true do
-        t[#t + 1], i = value(str, i)
-        i = skip(str, i)
-        c = str:sub(i, i)
-        if c == "]" then return t, i + 1 end
-        if c ~= "," then err(str, i, "expected ',' or ']'") end
-        i = i + 1
-      end
-    elseif c == '"' then
-      return string_at(str, i)
-    elseif str:find("^true", i) then return true, i + 4
-    elseif str:find("^false", i) then return false, i + 5
-    elseif str:find("^null", i) then return nil, i + 4
-    else
-      local number = str:match("^-?%d+%.?%d*[eE]?[-+]?%d*", i)
-      if not number or number == "" then err(str, i, "unexpected character") end
-      return tonumber(number), i + #number
-    end
-  end
-  function decode(str)
-    local result, i = value(str, 1)
-    if skip(str, i) <= #str then err(str, i, "trailing characters") end
-    return result
-  end
-end
-PluginManager.decode = decode
-
----------------------------------------------------------------------------------------------
 -- Running lpm: one at a time (lpm locks its state; and results come back in order)
 
 local busy = false
@@ -152,7 +68,7 @@ local function lpm_command(args, userdir)
   local lpm = config.plugins.plugin_manager.lpm
   if lpm then
     cmd = { lpm }
-  elseif rawget(_G, "BUILTIN_LPM") then
+  elseif BUILTIN_LPM then
     cmd = { EXEFILE, "lpm" }
   else
     error("this lite-xl has no lpm of its own: set config.plugins.plugin_manager.lpm to an lpm executable", 0)
@@ -251,10 +167,10 @@ end
 ---------------------------------------------------------------------------------------------
 -- Sources
 
----A repository's address as `lpm repo add` takes it (from `lpm repo list --json`).
+---A repository's address as `lpm repo add` takes it (from `lpm repo list --json`; an lpm
+---other than ours may not give it).
 function PluginManager.repository_url(repo)
-  if repo.remote then return repo.remote .. ((repo.commit or repo.branch) and (":" .. (repo.commit or repo.branch)) or "") end
-  return repo.path
+  return repo.url or repo.path
 end
 
 ---A short name for a source (a repository's address, or a directory): its last part,
@@ -398,29 +314,19 @@ end
 -- Reads our "compatibility": from the first repository whose manifest has one (ours, by
 -- its name), else from an add-on directory's (a package's data/addons).
 local function load_compatibility()
-  local compat = { tested = {}, replaced = {}, broken = {}, source = nil }
+  local c, source
   for _, repo in ipairs(PluginManager.repositories or {}) do
-    local f = repo.path and io.open(repo.path .. PATHSEP .. "manifest.json", "rb")
-    if f then
-      local text = f:read("*a")
-      f:close()
-      local ok, manifest = pcall(decode, text)
-      local c = ok and type(manifest) == "table" and manifest.compatibility
-      if type(c) == "table" then
-        for _, id in ipairs(type(c.tested) == "table" and c.tested or {}) do compat.tested[id] = true end
-        compat.replaced = type(c.replaced) == "table" and c.replaced or {}
-        compat.broken = type(c.broken) == "table" and c.broken or {}
-        compat.source = PluginManager.source_name(PluginManager.repository_url(repo))
-        break
-      end
+    local manifest = repo.path and read_manifest(repo.path .. PATHSEP .. "manifest.json")
+    if manifest and type(manifest.compatibility) == "table" then
+      c, source = manifest.compatibility, PluginManager.source_name(PluginManager.repository_url(repo))
+      break
     end
   end
-  local c = not compat.source and PluginManager.local_manifests().compatibility
-  if c then
-    for _, id in ipairs(type(c.tested) == "table" and c.tested or {}) do compat.tested[id] = true end
-    compat.replaced = type(c.replaced) == "table" and c.replaced or {}
-    compat.broken = type(c.broken) == "table" and c.broken or {}
-  end
+  c = c or PluginManager.local_manifests().compatibility or {}
+  local compat = { tested = {}, source = source,
+    replaced = type(c.replaced) == "table" and c.replaced or {},
+    broken = type(c.broken) == "table" and c.broken or {} }
+  for _, id in ipairs(type(c.tested) == "table" and c.tested or {}) do compat.tested[id] = true end
   PluginManager.compat = compat
 end
 
@@ -541,7 +447,7 @@ function PluginManager.local_colors()
 end
 
 local function offer_restart(message)
-  table.insert(PluginManager.pending, message)
+  PluginManager.restart_pending = true
   notify()
   core.nag_view:show("Plugin Manager",
     message .. "\n\nRestart lite-xl to apply it? (Unsaved changes are asked about first.)", {
@@ -577,17 +483,7 @@ local function check_install(id, install)
       .. "(plugin-manager:show).\n\nThis is only asked once.", id, source)
   end
   if not message then return install() end
-  -- the nag view breaks lines only at \n
-  local lines = {}
-  for paragraph in (message .. "\n"):gmatch("(.-)\n") do
-    local line = ""
-    for word in paragraph:gmatch("%S+") do
-      if #line + #word + 1 > 100 and line ~= "" then table.insert(lines, line) line = word
-      else line = line == "" and word or line .. " " .. word end
-    end
-    table.insert(lines, line)
-  end
-  core.nag_view:show("Plugin Manager", table.concat(lines, "\n"), {
+  core.nag_view:show("Plugin Manager", message, {
     { text = "Install", default_yes = true },
     { text = "Cancel", default_no = true },
   }, function(item)
@@ -597,52 +493,48 @@ local function check_install(id, install)
   end)
 end
 
-function PluginManager.install(id)
-  check_install(id, function() PluginManager.install_now(id) end)
+-- Runs lpm with `args` (in a core thread), showing `label` (as "Installing x"), for
+-- `userdir` (default: USERDIR, whose add-ons are then listed again). Logs `done` (as
+-- "Installed x"), else shows the error. Returns whether it succeeded.
+local function run_action(args, label, done, userdir)
+  local result, err = PluginManager.run(args, label, userdir)
+  if not result then core.error("%s failed: %s", label, err) return false end
+  core.log("%s", done)
+  if not userdir then PluginManager.refresh() end
+  return true
 end
 
----Installs `id` without asking (see PluginManager.install).
-function PluginManager.install_now(id)
+-- run_action in a core thread, then `after` if it succeeded, and with `restart`, offers
+-- a restart
+local function action(args, label, done, restart, after)
   core.add_thread(function()
-    local result, err = PluginManager.run({ "install", id }, "Installing " .. id)
-    if not result then core.error("Can't install %s: %s", id, err) return end
-    core.log("Installed %s", id)
-    PluginManager.refresh()
-    offer_restart("Installed " .. id .. ".")
+    if not run_action(args, label, done) then return end
+    if after then after() end
+    if restart then offer_restart(done .. ".") end
   end)
 end
 
+function PluginManager.install(id)
+  check_install(id, function() action({ "install", id }, "Installing " .. id, "Installed " .. id, true) end)
+end
+
 function PluginManager.uninstall(id)
-  core.add_thread(function()
-    local result, err = PluginManager.run({ "uninstall", id }, "Uninstalling " .. id)
-    if not result then core.error("Can't uninstall %s: %s", id, err) return end
-    core.log("Uninstalled %s", id)
+  action({ "uninstall", id }, "Uninstalling " .. id, "Uninstalled " .. id, true, function()
     if core.plugin_state[id] ~= nil then core.set_plugin_enabled(id, nil) end
-    PluginManager.refresh()
-    offer_restart("Uninstalled " .. id .. ".")
   end)
 end
 
 function PluginManager.reinstall(id)
-  core.add_thread(function()
-    local result, err = PluginManager.run({ "install", id, "--reinstall" }, "Reinstalling " .. id)
-    if not result then core.error("Can't reinstall %s: %s", id, err) return end
-    core.log("Reinstalled %s", id)
-    PluginManager.refresh()
-    offer_restart("Reinstalled " .. id .. ".")
-  end)
+  action({ "install", id, "--reinstall" }, "Reinstalling " .. id, "Reinstalled " .. id, true)
 end
 
 function PluginManager.upgrade()
   core.add_thread(function()
     local updated, err = PluginManager.run({ "update" }, "Updating repositories")
-    if not updated then core.error("Can't update the repositories: %s", err) return end
-    local result
-    result, err = PluginManager.run({ "upgrade" }, "Upgrading add-ons")
-    if not result then core.error("Can't upgrade: %s", err) return end
-    core.log("Upgraded the installed add-ons")
-    PluginManager.refresh()
-    offer_restart("Upgraded the installed add-ons.")
+    if not updated then core.error("Updating repositories failed: %s", err) return end
+    if run_action({ "upgrade" }, "Upgrading add-ons", "Upgraded the installed add-ons") then
+      offer_restart("Upgraded the installed add-ons.")
+    end
   end)
 end
 
@@ -655,7 +547,7 @@ function PluginManager.set_enabled(name, enabled)
       return
     end
     -- on is the default, except in an opt-in add-on directory and not in config.addons
-    core.set_plugin_enabled(name, (core.plugin_opt_in(name) and not PluginManager.in_config(name)) or nil)
+    core.set_plugin_enabled(name, (core.plugin_opt_in(name) and not core.addon_listed(name)) or nil)
   else
     core.set_plugin_enabled(name, false)
     local dependents = PluginManager.dependents(name)
@@ -674,33 +566,15 @@ function PluginManager.set_enabled(name, enabled)
 end
 
 function PluginManager.add_repository(url)
-  core.add_thread(function()
-    local result, err = PluginManager.run({ "repo", "add", url }, "Adding " .. url)
-    if not result then core.error("Can't add %s: %s", url, err) return end
-    core.log("Added repository %s", url)
-    PluginManager.refresh()
-  end)
+  action({ "repo", "add", url }, "Adding " .. url, "Added repository " .. url)
 end
 
 function PluginManager.remove_repository(url)
-  core.add_thread(function()
-    local result, err = PluginManager.run({ "repo", "rm", url }, "Removing " .. url)
-    if not result then core.error("Can't remove %s: %s", url, err) return end
-    core.log("Removed repository %s", url)
-    PluginManager.refresh()
-  end)
+  action({ "repo", "rm", url }, "Removing " .. url, "Removed repository " .. url)
 end
 
 ---------------------------------------------------------------------------------------------
 -- config.addons: installing those found nowhere
-
----Whether config.addons lists `id`.
-function PluginManager.in_config(id)
-  for _, v in ipairs(type(config.addons) == "table" and config.addons or {}) do
-    if v == id then return true end
-  end
-  return false
-end
 
 -- Whether add-on `id` is on disk: a plugin core found, a color theme, or a library or font
 -- in a plugins/libraries/colors/fonts directory of the data dir, an add-on dir or the user
@@ -739,15 +613,10 @@ function PluginManager.missing_addons(ids)
   return missing
 end
 
----config.addons' add-ons (and those they need) found nowhere on disk, sorted.
-function PluginManager.config_addons_missing()
-  return PluginManager.missing_addons(config.addons)
-end
-
 ---Installs config.addons' add-ons found nowhere (upstream's), after asking; in a core
 ---thread. Unless `always`, a set of them the user put off (Not now) isn't asked about again.
 function PluginManager.install_config_addons(always)
-  local missing = PluginManager.config_addons_missing()
+  local missing = PluginManager.missing_addons(config.addons)
   if #missing == 0 then
     if always then core.log("Plugin manager: the config's add-ons are all here") end
     return
@@ -799,13 +668,8 @@ function PluginManager.install_config_addons(always)
       return
     end
     storage.clear("plugin_manager", "config_addons_declined")
-    core.add_thread(function()
-      local result, err = PluginManager.run({ "install", table.unpack(to_install) }, "Installing the config's add-ons")
-      if not result then core.error("Can't install the config's add-ons: %s", err) return end
-      core.log("Installed %s", table.concat(to_install, ", "))
-      PluginManager.refresh()
-      offer_restart("Installed the config's " .. table.concat(to_install, ", ") .. ".")
-    end)
+    action({ "install", table.unpack(to_install) }, "Installing the config's add-ons",
+      "Installed " .. table.concat(to_install, ", "), true)
   end, "info")
 end
 
@@ -816,8 +680,11 @@ end
 -- Shows a nag and waits for its answer (in a core thread): the option's text.
 local function ask(title, message, options)
   local answer
-  core.nag_view:show(title, message, options, function(item) answer = item and item.text or "" end, "info")
-  while answer == nil do coroutine.yield(0.1) end
+  core.nag_view:show(title, message, options, function(item)
+    answer = item and item.text or ""
+    core.wake("plugin_manager:answer")
+  end, "info")
+  while answer == nil do core.wait_for("plugin_manager:answer") end
   return answer
 end
 
@@ -920,13 +787,8 @@ function PluginManager.first_start()
     local ok, ids = pcall(require, "configs.dev.addons")
     local missing = ok and PluginManager.missing_addons(ids) or {}
     if #missing > 0 then
-      local result, err = PluginManager.run({ "install", table.unpack(missing) },
-        "Installing " .. table.concat(missing, ", "), userdir)
-      if result then
-        core.log("Installed %s", table.concat(missing, ", "))
-      else
-        core.warn("Can't install %s now (%s): asked again at the next start", table.concat(missing, ", "), err)
-      end
+      local list = table.concat(missing, ", ")
+      run_action({ "install", table.unpack(missing) }, "Installing " .. list, "Installed " .. list, userdir)
     end
   end
 
