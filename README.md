@@ -95,6 +95,11 @@ upstream's `release/v2.1.x`. Additions to the editor:
   machine's state like the plugins lpm installs there. A plugin loads only if
   neither that nor the config (`config.plugins.<name> = false`) turns it off;
   `core.plugin_enabled(name)` says which did.
+* **Opt-in add-on directories:** `core.add_addon_dir(dir, { opt_in = true })`
+  adds a directory whose plugins load only when turned on: listed in
+  `config.addons` (the add-ons a config uses, by id) or on in the plugin manager.
+  lite-xl adds its own `data/addons` (the add-ons a package ships) that way,
+  after the user module, so directories the user module added come first.
 * **Plugin manager** (`data/plugins/plugin_manager`): `plugin-manager:show` lists
   the add-ons lpm knows and the plugins and color themes found, with their status
   (and whether a plugin is on) and source (Enter or a right click on one: Install,

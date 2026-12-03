@@ -99,6 +99,15 @@ config.plugin_keys = {}
 -- set as true to be able to test non supported plugins
 config.skip_plugins_version = false
 
+---The add-ons this config uses, by id (as lpm and the plugin manager name them): plugins
+---in an opt-in add-on directory (lite-xl's own data/addons; see core.add_addon_dir) load
+---only when listed here or turned on in the plugin manager; the plugin manager installs
+---listed ones found nowhere (upstream's, from its sources). Set in the user module, e.g.
+---`config.addons = { "lsp", "terminal", "language_make" }`. Turning one off still works
+---(`config.plugins.<name> = false`, or off in the plugin manager).
+---@type string[]
+config.addons = {}
+
 -- holds the plugins real config table
 local plugins_config = {}
 

@@ -599,7 +599,8 @@ function PluginManager.set_enabled(name, enabled)
       core.error("%s is turned off in the user module (config.plugins.%s = false)", name, name)
       return
     end
-    core.set_plugin_enabled(name, nil) -- on is the default
+    -- on is the default, except in an opt-in add-on directory
+    core.set_plugin_enabled(name, core.plugin_opt_in(name) or nil)
   else
     core.set_plugin_enabled(name, false)
     local dependents = PluginManager.dependents(name)

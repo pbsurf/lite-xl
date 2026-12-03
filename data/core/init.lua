@@ -1354,15 +1354,24 @@ end
 ---@type string[]
 core.addon_dirs = {}
 
+---The opt-in ones of core.addon_dirs, by directory: true.
+---@type table<string, boolean>
+core.opt_in_addon_dirs = {}
+
 ---Adds a directory of add-ons (see core.addon_dirs), e.g. a checkout's, so they're
 ---used from there rather than copied into the user directory. From the user module:
----its plugins load with the others, and it can require them once it's added.
+---it can require them once it's added. Its plugins load with the others; or, with
+---`opt_in`, only those turned on: listed in config.addons, or on in the plugin manager
+---(core.set_plugin_enabled(name, true)). lite-xl adds its own (DATADIR/addons, the add-ons
+---a package ships) opt-in, after the user module, so those it added come first.
 ---@param dir string
+---@param options? { opt_in: boolean? }
 ---@return boolean added false if it isn't a directory
-function core.add_addon_dir(dir)
+function core.add_addon_dir(dir, options)
   local info = system.get_file_info(dir)
   if not info or info.type ~= "dir" then return false end
   dir = common.normalize_path(system.absolute_path(dir))
+  if options and options.opt_in then core.opt_in_addon_dirs[dir] = true end
   for _, d in ipairs(core.addon_dirs) do
     if d == dir then return true end
   end
@@ -1420,7 +1429,8 @@ end
 
 ---Plugins turned on or off with the plugin manager (or anything else that calls
 ---core.set_plugin_enabled), by name: true or false; a plugin not listed is on unless the
----config turns it off. Kept in the user dir's storage (core.storage "core", "plugins"):
+---config turns it off (one in an opt-in add-on directory: off unless config.addons lists
+---it). Kept in the user dir's storage (core.storage "core", "plugins"):
 ---a machine's state, as the plugins lpm installs there are; the user module is the place
 ---for choices meant to go with the config.
 ---@type table<string, boolean>
@@ -1433,7 +1443,8 @@ core.plugin_state = {}
 core.plugins_disabled_by_config = {}
 
 ---Turns plugin `name` on (true) or off (false) from the next start, or back to the default
----(nil: on, unless the config turns it off). Saved at once. A plugin loads only if neither
+---(nil: on, unless the config turns it off; in an opt-in add-on directory, off unless
+---config.addons lists it). Saved at once. A plugin loads only if neither
 ---this nor the config (`config.plugins.<name> = false`) turns it off: off here wins over the
 ---config's options for it, and the config's false wins over on here. Loading or unloading
 ---needs a restart; and a plugin another one requires loads with it, off or not.
@@ -1444,14 +1455,37 @@ function core.set_plugin_enabled(name, enabled)
   require("core.storage").save("core", "plugins", core.plugin_state)
 end
 
----Whether plugin `name` is to load (as core.load_plugins decides), and if not, what
----turned it off: "manager" (core.plugin_state) or "config".
+-- the plugins load_plugins found in an opt-in add-on directory (the copy that loads), by name
+local opt_in_plugins = {}
+
+---Whether plugin `name` was found in an opt-in add-on directory (so it loads only when
+---turned on); as of the last core.load_plugins.
+---@param name string
+---@return boolean
+function core.plugin_opt_in(name)
+  return opt_in_plugins[name] == true
+end
+
+local function listed_in_config(name)
+  if type(config.addons) ~= "table" then return false end
+  for _, id in ipairs(config.addons) do
+    if id == name then return true end
+  end
+  return false
+end
+
+---Whether plugin `name` is to load (as core.load_plugins decides), and if not, why:
+---turned off by "manager" (core.plugin_state) or "config", or "opt_in": in an opt-in
+---add-on directory, and neither listed in config.addons nor turned on.
 ---@param name string
 ---@return boolean enabled
----@return "manager"|"config"|nil disabled_by
+---@return "manager"|"config"|"opt_in"|nil disabled_by
 function core.plugin_enabled(name)
   if core.plugins_disabled_by_config[name] then return false, "config" end
   if core.plugin_state[name] == false then return false, "manager" end
+  if opt_in_plugins[name] and core.plugin_state[name] ~= true and not listed_in_config(name) then
+    return false, "opt_in"
+  end
   return true
 end
 
@@ -1478,14 +1512,18 @@ end
 
 
 ---The plugins core.load_plugins found, in the order they loaded: name, the plugins
----directory it's in (a later one of the same name replaces it) and whether it loaded
----(false: off, refused for its mod-version, or an error).
----@type { name: string, dir: string, loaded: boolean }[]
+---directory it's in (a later one of the same name replaces it), whether that's in an
+---opt-in add-on directory, and whether it loaded (false: off, refused for its
+---mod-version, or an error; true too for one off that another plugin required).
+---@type { name: string, dir: string, opt_in: boolean, loaded: boolean }[]
 core.plugin_list = {}
 
 function core.load_plugins()
+  -- the add-ons a package ships: opt-in, and after the user module's (they come first)
+  core.add_addon_dir(DATADIR .. PATHSEP .. "addons", { opt_in = true })
   apply_plugin_state()
   core.plugin_list = {}
+  opt_in_plugins = {}
   local no_errors = true
   local refused_list = {
     userdir = {dir = USERDIR, plugins = {}},
@@ -1497,7 +1535,7 @@ function core.load_plugins()
   for i = #core.addon_dirs, 1, -1 do
     local entry = { dir = core.addon_dirs[i], plugins = {} }
     refused_list[core.addon_dirs[i]] = entry
-    table.insert(roots, { dir = core.addon_dirs[i], list = entry })
+    table.insert(roots, { dir = core.addon_dirs[i], list = entry, opt_in = core.opt_in_addon_dirs[core.addon_dirs[i]] })
   end
   table.insert(roots, { dir = USERDIR, list = refused_list.userdir })
   local files, ordered = {}, {}
@@ -1526,6 +1564,8 @@ function core.load_plugins()
     plugin.valid = found.valid
     plugin.name = name
     plugin.dir = found.dir
+    plugin.opt_in = found.root.opt_in == true
+    if plugin.valid and plugin.opt_in then opt_in_plugins[name] = true end
     plugin.refused = found.root.list.plugins
     plugin.priority = details and details.priority or 100
     plugin.version_match = details and details.version_match or false
@@ -1542,9 +1582,11 @@ function core.load_plugins()
   local load_start = system.get_time()
   for _, plugin in ipairs(ordered) do
     if plugin.valid then
-      local entry = { name = plugin.name, dir = plugin.dir, loaded = false }
+      local entry = { name = plugin.name, dir = plugin.dir, opt_in = plugin.opt_in, loaded = false }
       table.insert(core.plugin_list, entry)
-      if not config.skip_plugins_version and not plugin.version_match then
+      if plugin.opt_in and not core.plugin_enabled(plugin.name) then
+        -- not turned on: not loaded (nor checked: its version is no concern until it is)
+      elseif not config.skip_plugins_version and not plugin.version_match then
         core.log_quiet(
           "Version mismatch for plugin %q from %s",
           plugin.name,
@@ -1568,6 +1610,10 @@ function core.load_plugins()
         end
       end
     end
+  end
+  -- off ones another plugin required loaded with it
+  for _, entry in ipairs(core.plugin_list) do
+    if package.loaded["plugins." .. entry.name] then entry.loaded = true end
   end
   core.log_quiet(
     "Loaded all plugins in %.1fms",
