@@ -1098,9 +1098,12 @@ end
 function Addon:uninstall(bottle, uninstalling)
   if MASK[self.id] then if not uninstalling[self.id] then log.warning("won't uninstall masked addon " .. self.id) end uninstalling[self.id] = true return end
   local install_path = self:get_install_path(bottle)
-  if self:is_core(bottle) then error("can't uninstall " .. self.id .. "; is a core addon") end
+  -- lite-xl's own (its data dir: an install's, or a checkout's sources) aren't ours to remove
+  if self:is_core(bottle) or self:is_bundled(bottle) then error("can't uninstall " .. self.id .. "; it's part of lite-xl (in its data directory)") end
   local orphans = common.sort(common.grep(self:get_orphaned_dependencies(bottle), function(e) return not uninstalling or not uninstalling[e.id] end), function(a, b) return a.id < b.id end)
-  local incompatible_addons = common.grep(bottle:installed_addons(), function(p) return p:depends_on(self) and (not uninstalling or not uninstalling[p.id]) end)
+  -- (not lite-xl's own: a bundled add-on's dependencies are those of a repository's add-on
+  -- of the same id, which may not be it)
+  local incompatible_addons = common.grep(bottle:installed_addons(), function(p) return p:depends_on(self) and not p:is_core(bottle) and not p:is_bundled(bottle) and (not uninstalling or not uninstalling[p.id]) end)
   local should_uninstall = #incompatible_addons == 0 or uninstalling
   -- dependents named for uninstall too (or with --force) go without asking; others are
   -- asked about, and --assume-yes doesn't answer for them
