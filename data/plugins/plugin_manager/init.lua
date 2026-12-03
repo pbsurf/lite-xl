@@ -374,15 +374,13 @@ local function read_manifest(path)
 end
 
 local local_manifests
----What the add-on directories' manifests (DIR/manifest.json, or the one above DIR, as a
----checkout's) say: { addons = { [id] = manifest entry }, compatibility = table? }. Read
+---What the add-on directories' manifests (DIR/manifest.json) say: { addons = { [id] = manifest entry }, compatibility = table? }. Read
 ---once.
 function PluginManager.local_manifests()
   if local_manifests then return local_manifests end
   local_manifests = { addons = {} }
   for _, dir in ipairs(core.addon_dirs) do
     local manifest = read_manifest(dir .. PATHSEP .. "manifest.json")
-      or read_manifest(common.dirname(dir) .. PATHSEP .. "manifest.json")
     if manifest then
       for _, addon in ipairs(type(manifest.addons) == "table" and manifest.addons or {}) do
         if type(addon) == "table" and addon.id and not local_manifests.addons[addon.id] then

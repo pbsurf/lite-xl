@@ -1,13 +1,12 @@
 #!/bin/bash
-# Build lite-xl and run it straight from the source tree, with a separate user dir.
+# Build lite-xl and run it from the source tree, with a separate user dir.
 #
-# lite-xl finds its data dir relative to the real executable path (<prefix>/bin
-# -> <prefix>/share/lite-xl), so we assemble a prefix in build/run: a copy of the
-# binary plus symlinks into data/, so edits to Lua files under data/ take effect
-# on restart without rebuilding.  Only core/start.lua comes from the build dir,
-# since the build generates it (version substitution).  The build is CMake's
-# (CMakeLists.txt; meson.build is upstream's, no longer used here), configured
-# on the first run.
+# The build makes <build>/data, the data dir with links into data/ (cmake/MakeRunTree.cmake),
+# so Lua edits take effect on restart. lite-xl finds its data dir relative to the real
+# executable path (<prefix>/bin -> <prefix>/share/lite-xl), so this runs a copy of the
+# binary in a prefix, build/run, whose share/lite-xl is a link to <build>/data. The build is
+# CMake's (CMakeLists.txt; meson.build is upstream's, not used here), configured on the
+# first run, and runs CMAKE_BUILD_PARALLEL_LEVEL jobs (default 2).
 #
 # Usage: scripts/run.sh [lite-xl args...]     e.g. scripts/run.sh ~/projects/foo
 #
@@ -22,7 +21,6 @@ set -e
 src=$(dirname "$(dirname "$(readlink -f "$0")")")
 build=${LITE_BUILD:-$src/build}
 prefix=$build/run
-datadir=$prefix/share/lite-xl
 
 if [ ! -f "$build/CMakeCache.txt" ]; then
   if [ -e "$build/build.ninja" ]; then
@@ -33,32 +31,23 @@ if [ ! -f "$build/CMakeCache.txt" ]; then
   cmake -S "$src" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE="${LITE_BUILD_TYPE:-RelWithDebInfo}" \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >&2
 fi
+: "${CMAKE_BUILD_PARALLEL_LEVEL:=2}"
+export CMAKE_BUILD_PARALLEL_LEVEL
 cmake --build "$build" >&2
 
-mkdir -p "$prefix/bin" "$datadir/core"
+mkdir -p "$prefix/bin" "$prefix/share"
 # copy then rename so this works while another instance is running; only when
 # changed, so running instances keep a binary on disk (perf, gdb need it)
 if ! cmp -s "$build/lite-xl" "$prefix/bin/lite-xl"; then
   cp "$build/lite-xl" "$prefix/bin/lite-xl.new"
   mv -f "$prefix/bin/lite-xl.new" "$prefix/bin/lite-xl"
 fi
-
-find "$datadir" -maxdepth 1 -type l ! -exec test -e {} \; -delete  # drop stale links
-for d in plugins colors fonts; do ln -sfn "$src/data/$d" "$datadir/$d"; done
-find "$datadir/core" -maxdepth 1 -type l ! -exec test -e {} \; -delete  # drop stale links
-for f in "$src"/data/core/*; do ln -sfn "$f" "$datadir/core/"; done
-ln -sfn "$build/start.lua" "$datadir/core/start.lua"
+# (a directory of links made by an earlier run.sh: replaced)
+[ -d "$prefix/share/lite-xl" ] && [ ! -L "$prefix/share/lite-xl" ] && rm -r "$prefix/share/lite-xl"
+ln -sfn "$build/data" "$prefix/share/lite-xl"
+rm -f "$prefix/bin/addons"   # (a link an earlier run.sh made)
 
 : "${LITE_USERDIR:=$(dirname "$src")/user}"
 export LITE_USERDIR
-
-# Native modules of our add-ons are built into <build>/addons/plugins/<add-on>, a
-# directory of add-ons the user module adds as EXEDIR/addons (core.add_addon_dir),
-# where package.cpath finds them. Links to them that run.sh used to put into the
-# user dir's installed plugins are removed once they dangle.
-ln -sfn "$build/addons" "$prefix/bin/addons"
-for p in terminal spellcheck; do
-  [ -d "$LITE_USERDIR/plugins/$p" ] && find "$LITE_USERDIR/plugins/$p" -maxdepth 1 -name '*.so' -xtype l -delete
-done
 
 exec "$prefix/bin/lite-xl" "$@"
