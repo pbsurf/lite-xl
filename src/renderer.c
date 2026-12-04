@@ -494,7 +494,10 @@ static int font_set_face_metrics(RenFont *font, FT_Face face) {
   if ((err = FT_Load_Char(face, ' ', (font_set_load_options(font) | FT_LOAD_BITMAP_METRICS_ONLY | FT_LOAD_NO_HINTING) & ~FT_LOAD_FORCE_AUTOHINT)) != 0)
     return err;
   font->space_advance = face->glyph->advance.x / 64.0f;
-  font->letter_spacing_px = font->letter_spacing * pixel_size;
+  // in 1/64 px, as FreeType's advances: an advance plus the spacing is then exact, so
+  // spacing chosen for whole-pixel cells (the terminal's) doesn't land a rounding
+  // error short of one, which would draw every glyph at a different subpixel offset
+  font->letter_spacing_px = roundf(font->letter_spacing * pixel_size * 64) / 64;
   return 0;
 }
 

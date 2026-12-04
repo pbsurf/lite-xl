@@ -170,8 +170,9 @@ config.plugins.terminal.text = { common.color "#ffffff" }
 config.plugins.terminal.minimum_contrast_ratio = 0
 if menlo then
   -- compact, as urxvt's letterSpace -3: 13 px cells for Menlo at 24 px, whose advance
-  -- is 14.45 px; and 29 px rows (its line height is 27 px)
-  config.plugins.terminal.letter_spacing = (13 - 14.45) / 24
+  -- is 14.40625 px (7 px at 12 px, where cells round up); and 29 px rows (its line
+  -- height is 27 px)
+  config.plugins.terminal.letter_spacing = (13 - 14.40625) / 24
   config.plugins.terminal.line_spacing = 2 / 24
 end
 -- ANSI colors 0-15 (black red green yellow blue magenta cyan white, then bright),

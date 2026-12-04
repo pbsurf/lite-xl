@@ -74,7 +74,8 @@ local default_config = {
   font = style.code_font,
   -- extra space after each character, as a fraction of the font size; negative is
   -- more compact (e.g. -0.125: 3 px less per character at 24 px). Applied to a copy
-  -- of the font, so editors sharing it are unaffected.
+  -- of the font, so editors sharing it are unaffected. Cells are then rounded to
+  -- whole pixels (up, unless within 1/4 px of the pixel below), so all draw alike.
   letter_spacing = 0,
   -- extra height of each row, as a fraction of the font size (text is centered in it)
   line_spacing = 0,
@@ -560,15 +561,12 @@ function TerminalView:new(options)
   options.profile = profile.name
   options.name = nil
   self.options = options
-  -- with letter spacing, draw with a copy of the font (a copy of a zoomable font, as
-  -- the code font, is zoomable too)
-  if self.options.letter_spacing ~= 0 then
-    self.options.font = self.options.font:copy(self.options.font:get_size())
-    self.options.font:set_letter_spacing(self.options.letter_spacing)
-  end
-  -- at its font's size and letter spacing: views can have different fonts (options.font)
+  -- draw with copies of the fonts, whose letter spacing snap_cell_width sets (a copy
+  -- of a zoomable font, as the code font, is zoomable too); bold at its font's size:
+  -- views can have different fonts (options.font)
+  self.options.font = self.options.font:copy(self.options.font:get_size())
   self.options.bold_font = self.options.bold_font:copy(self.options.font:get_size())
-  self.options.bold_font:set_letter_spacing(self.options.letter_spacing)
+  self:snap_cell_width()
   self.options.environment = common.merge(options.environment, {})
   for k,v in pairs(self.options.environment) do
     self.options.environment[k] = type(v) == "function" and v() or v
@@ -689,7 +687,28 @@ function TerminalView:get_line_height()
 end
 
 
+-- Cells a whole number of pixels wide. The renderer draws a glyph differently at each
+-- third of a pixel (subpixel positioning), so with fractional cells the same text
+-- looks heavier or lighter as it moves along a row. The width asked for (the advance
+-- plus letter_spacing) is rounded down only when it's within 1/4 px of the pixel
+-- below: squeezing glyphs together costs more at small sizes (Menlo at 12 px is
+-- 7.2 px wide; 6 px cells run its letters together). Again after a zoom.
+function TerminalView:snap_cell_width()
+  local font, bold = self.options.font, self.options.bold_font
+  local px = font:get_pixel_size()
+  if self.snapped_size == px then return end
+  font:set_letter_spacing(0)
+  bold:set_letter_spacing(0)
+  local natural, bold_natural = font:get_width(" "), bold:get_width(" ")
+  local cell = math.max(math.floor(natural + self.options.letter_spacing * px + 0.75), 1)
+  font:set_letter_spacing((cell - natural) / px)
+  bold:set_letter_spacing((cell - bold_natural) / bold:get_pixel_size())
+  self.snapped_size = px
+end
+
+
 function TerminalView:update()
+  self:snap_cell_width()
   -- not while hidden (a collapsed panel): shrunk to a line, a terminal would push
   -- what's on screen to the scrollback, and it doesn't come back
   if self.size.x > 0 and self.size.y > 0 and ((self.last_font_size and self.last_font_size ~= self.options.font:get_pixel_size()) or not self.terminal or self.last_size.x ~= self.size.x or self.last_size.y ~= self.size.y) then
