@@ -532,7 +532,14 @@ add_custom_target(run_tree ALL
           -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/MakeRunTree.cmake"
   COMMENT "Assembling the run tree in ${CMAKE_CURRENT_BINARY_DIR}/data"
   VERBATIM)
+# and after the native modules it gathers: on Windows it copies them, which fails while
+# they're being linked
 add_dependencies(run_tree lite-xl)
+foreach(_target libterminal conpty dbgeng_mi hunspell_module)
+  if(TARGET ${_target})
+    add_dependencies(run_tree ${_target})
+  endif()
+endforeach()
 
 #===============================================================================
 # Install
