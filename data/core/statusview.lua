@@ -282,10 +282,12 @@ function StatusView:register_docview_items()
     alignment = StatusView.Item.LEFT,
     priority = 10,
     get_item = function()
-      local line, col = get_position(core.active_view)
+      local dv = core.active_view
+      local line, col = get_position(dv)
+      -- the line count dimmed, so the cursor's line and column stand out
       return {
-        style.text, line, ":",
-        col > config.line_limit and style.accent or style.text, col,
+        style.text, "Ln ", line, style.dim, "/" .. #dv.doc.lines,
+        style.text, "  Col ", col > config.line_limit and style.accent or style.text, col,
       }
     end,
     command = "doc:go-to-line",
