@@ -20,6 +20,10 @@ syntax.add {
   patterns = {
     { pattern = "//.*",                                                            type = "comment"  },
     { pattern = { "/%*", "%*/" },                                                  type = "comment"  },
+    -- raw strings, R"delim( ... )delim": the end can't refer back to the
+    -- delimiter, so with one any )<1-16 delimiter chars>" ends the string
+    { regex   = { [[(?:u8|[uUL])?R"\(]], [[\)"]] },                              type = "string"   },
+    { regex   = { [[(?:u8|[uUL])?R"[^()\\\s"]{1,16}\(]], [[\)[^()\\\s"]{1,16}"]] }, type = "string" },
     { pattern = { '"', '"', '\\' },                                                type = "string"   },
     { pattern = { "'", "'", '\\' },                                                type = "string"   },
     { regex   = "0x[0-9a-fA-F][0-9a-fA-F']*"..isuf,                                type = "number"   },
