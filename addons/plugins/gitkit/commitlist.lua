@@ -177,9 +177,16 @@ function CommitList:load(root, path, keep)
   local function current() return self.generation == generation end
   core.add_thread(function()
     if new_root or not self.git_dirs then
-      local out = git.run(root, { "rev-parse", "--path-format=absolute",
-                                  "--absolute-git-dir", "--git-common-dir" }) or ""
+      -- (the common dir can be relative to root: --path-format=absolute would
+      -- say it absolute, but git before 2.31, Debian 11's 2.30, echoes it back)
+      local out = git.run(root, { "rev-parse", "--absolute-git-dir", "--git-common-dir" }) or ""
       local git_dir, common_dir = out:match("^([^\n]+)\n([^\n]+)")
+      if common_dir then
+        common_dir = common.normalize_path(common_dir)
+        if not common.is_absolute_path(common_dir) then
+          common_dir = common.normalize_path(root .. PATHSEP .. common_dir)
+        end
+      end
       self.git_dirs = {}
       if git_dir then
         -- HEAD, index, packed-refs, FETCH_HEAD; HEAD's reflog (every move of

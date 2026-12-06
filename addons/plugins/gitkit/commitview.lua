@@ -137,7 +137,9 @@ function CommitView:show_diff(root, spec, opts)
   core.add_thread(function()
     local args
     if spec.rev then
-      args = { "show", "--format=medium", "--diff-merges=first-parent" }
+      -- a merge's changes from its first parent; -m --first-parent rather than
+      -- --diff-merges=first-parent, which git before 2.31 rejects (Debian 11's 2.30)
+      args = { "show", "--format=medium", "-m", "--first-parent" }
     else
       args = { "diff" }
     end
