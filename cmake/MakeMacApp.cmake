@@ -35,6 +35,12 @@ if(NOT rc EQUAL 0)
   message(FATAL_ERROR "plutil could not add LSEnvironment to Info.plist")
 endif()
 
-# let Launch Services notice the app (and so Spotlight)
+# let Launch Services notice the app (and so Spotlight), and re-read its document types
+# (Finder's "Open With" for text files and folders)
 execute_process(COMMAND touch "${app}")
+execute_process(COMMAND /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+  -f "${app}" RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+  message(WARNING "lsregister could not register ${app}")
+endif()
 message(STATUS "Made ${app}; user dir ${USERDIR}")
