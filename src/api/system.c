@@ -226,6 +226,11 @@ static void push_win32_error(lua_State *L, DWORD rc) {
 
 // posted by file dialogs (SDL calls their callbacks from any thread)
 static unsigned int DIALOG_EVENT_TYPE = 0;
+#ifdef __APPLE__
+/* a menu row chosen in the menu bar (src/macos_menu.m); its id is the event's code */
+Uint32 MACOS_MENU_EVENT_TYPE = 0;
+int macos_set_native_menu(lua_State *L);
+#endif
 typedef enum { DIALOG_OK, DIALOG_CANCEL, DIALOG_ERROR } DialogState;
 
 static int push_dialog_event(lua_State *L, SDL_Event *e) {
@@ -292,6 +297,13 @@ top:
     lua_pushinteger(L, (lua_Integer) (intptr_t) e.user.data1);
     return 2;
   }
+#ifdef __APPLE__
+  if (MACOS_MENU_EVENT_TYPE && e.type == MACOS_MENU_EVENT_TYPE) {
+    lua_pushstring(L, "menuitem");
+    lua_pushinteger(L, e.user.code);
+    return 2;
+  }
+#endif
   if (DIALOG_EVENT_TYPE && e.type == DIALOG_EVENT_TYPE)
     return push_dialog_event(L, &e);
 #if defined(__linux__) && __has_include(<X11/Xlib.h>)
@@ -1597,12 +1609,18 @@ static const luaL_Reg lib[] = {
   { "open_file_dialog",      f_open_file_dialog      },
   { "save_file_dialog",      f_save_file_dialog      },
   { "open_directory_dialog", f_open_directory_dialog },
+#ifdef __APPLE__
+  { "set_native_menu",       macos_set_native_menu   },
+#endif
   { NULL, NULL }
 };
 
 
 int luaopen_system(lua_State *L) {
   DIALOG_EVENT_TYPE = SDL_RegisterEvents(1);
+#ifdef __APPLE__
+  MACOS_MENU_EVENT_TYPE = SDL_RegisterEvents(1);
+#endif
 #if defined(__linux__) && __has_include(<X11/Xlib.h>)
   x11_events_init();
 #endif

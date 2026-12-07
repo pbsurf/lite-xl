@@ -285,7 +285,7 @@ list(APPEND lite_sources "src/api/dirmonitor/${dirmonitor_backend}.c")
 
 if(APPLE)
   enable_language(OBJC)
-  list(APPEND lite_sources src/bundle_open.m)
+  list(APPEND lite_sources src/bundle_open.m src/macos_menu.m)
 endif()
 
 # Windows resources: icon and manifest in one generated .rc, with absolute paths
@@ -317,7 +317,7 @@ if(LITE_USE_SDL_RENDERER OR APPLE)
   target_compile_definitions(lite-xl PRIVATE LITE_USE_SDL_RENDERER)
 endif()
 if(APPLE)
-  target_link_libraries(lite-xl PRIVATE "-framework CoreServices" "-framework Foundation")
+  target_link_libraries(lite-xl PRIVATE "-framework CoreServices" "-framework Foundation" "-framework AppKit")
   # inside a .app the data dir is Contents/Resources (src/bundle_open.m; elsewhere ignored)
   target_compile_definitions(lite-xl PRIVATE MACOS_USE_BUNDLE)
 

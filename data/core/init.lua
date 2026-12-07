@@ -2180,6 +2180,9 @@ function core.on_event(type, ...)
     end
   elseif type == "hittest" then
     core.title_view:on_hit_test(...)
+  elseif type == "menuitem" then
+    -- a row chosen in the macOS menu bar (the menubar plugin's)
+    if core.native_menu_action then core.native_menu_action(...) end
   elseif type == "mousereleased" then
     core.root_view:on_mouse_released(...)
   elseif type == "mouseleft" then

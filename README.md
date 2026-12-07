@@ -224,7 +224,9 @@ with the system's curl, tar and git instead of lpm's libraries (`lpm/src/tools.l
 platform. Without git, GitHub repositories are downloaded as archives of the branch, tag or
 commit wanted. Ours:
 
-* **menubar:** a menu bar of commands, toggled by tapping Alt. Menus are
+* **menubar:** a menu bar of commands, toggled by tapping Alt (on macOS the menus
+  are in the system menu bar instead, with their shortcuts as key equivalents, and
+  Alt does nothing; the header bar's menu button still drops them down). Menus are
   `config.plugins.menubar.menus`; commands from plugins not placed in a menu are
   listed per plugin under Tools. File > Open Recent lists recent files that aren't
   open, the one closed last first, and projects.

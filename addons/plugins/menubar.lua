@@ -476,10 +476,12 @@ local function build_rows(specs)
       local name = row_command(spec)
       if name then
         local checked = config.plugins.menubar.checked[name]
+        local bound = binding(name)
         table.insert(rows, {
           checked = checked and checked() or nil,
           text = type(spec) == "table" and spec.text or label(name),
-          info = binding(name),
+          info = bound,
+          binding = bound,
           disabled = not command.is_enabled(name),
           command = function() command.perform(name) end,
         })
@@ -580,7 +582,12 @@ end
 
 
 ---Shows the bar; from_keyboard underlines the menus' accelerators.
+-- On macOS the menus are the menu bar's (below), not this bar: it isn't shown (the
+-- popup, e.g. the header bar's menu button, still is).
+local native = PLATFORM == "Mac OS X" and system.set_native_menu ~= nil
+
 function menubar.show(from_keyboard)
+  if native then return end
   state.active, state.keyboard = true, from_keyboard
   state.hovered = from_keyboard and 1 or nil
   core.redraw = true
@@ -939,6 +946,97 @@ function RootView:on_keyboard_grabbed(...)
   alt_used = true
   return root_on_keyboard_grabbed(self, ...)
 end
+
+---------------------------------------------------------------------------------------------
+-- The macOS menu bar (system.set_native_menu, src/macos_menu.m): each menu is filled when
+-- it opens, with the rows as the dropdowns would have them.
+
+local MAC_MODS = { { "ctrl", "⌃" }, { "alt", "⌥" }, { "shift", "⇧" }, { "cmd", "⌘" } }
+local MAC_KEYS = {
+  ["return"] = "↩", escape = "⎋", tab = "⇥", backspace = "⌫", delete = "⌦", space = "Space",
+  up = "↑", down = "↓", left = "←", right = "→", pageup = "⇞", pagedown = "⇟", home = "↖", ["end"] = "↘",
+}
+
+---A key binding ("shift+cmd+p") as macOS shows shortcuts (⇧⌘P).
+local function mac_shortcut(b)
+  local parts = {}
+  for part in b:gmatch("[^+]+") do table.insert(parts, part) end
+  local key = table.remove(parts)
+  if not key then return b end
+  local held = {}
+  for _, part in ipairs(parts) do held[part] = true end
+  local out = {}
+  for _, mod in ipairs(MAC_MODS) do
+    if held[mod[1]] then table.insert(out, mod[2]) end
+  end
+  table.insert(out, MAC_KEYS[key] or (#key == 1 and key:upper()) or key:sub(1, 1):upper() .. key:sub(2))
+  return table.concat(out)
+end
+
+---A binding as { key =, cmd =, ctrl =, alt =, shift = }, or nothing for a chord (two keys).
+local function key_chord(b)
+  if b:find(" ", 1, true) then return nil end
+  local parts = {}
+  for part in b:gmatch("[^+]+") do table.insert(parts, part) end
+  local key = table.remove(parts)
+  if not key then return nil end
+  local chord = { key = key }
+  for _, part in ipairs(parts) do chord[part] = true end
+  return chord
+end
+
+-- the rows' commands by id, per menu (ids are menu * ID_STEP + n), as the menu was last filled
+local ID_STEP = 100000
+local native_actions = {}
+
+local function to_native(rows, actions, menu)
+  local out = {}
+  for _, row in ipairs(rows) do
+    if row == ContextMenu.DIVIDER then
+      table.insert(out, "-")
+    elseif row.rows then
+      table.insert(out, { text = row.text, rows = to_native(row.rows, actions, menu) })
+    else
+      actions.n = actions.n + 1
+      local id = menu * ID_STEP + actions.n
+      actions[id] = row.command
+      local shortcut = row.binding and key_chord(row.binding) or {}
+      table.insert(out, {
+        text = row.text,
+        info = row.binding and mac_shortcut(row.binding) or row.info,
+        key = shortcut.key, cmd = shortcut.cmd, ctrl = shortcut.ctrl, alt = shortcut.alt, shift = shortcut.shift,
+        checked = row.checked and true or nil,
+        disabled = row.disabled and true or nil,
+        id = id,
+      })
+    end
+  end
+  return out
+end
+
+local function native_rows(i)
+  local actions = { n = 0 }
+  native_actions[i] = actions
+  return to_native(menu_rows(i) or {}, actions, i)
+end
+
+function core.native_menu_action(id)
+  local fn = (native_actions[id // ID_STEP] or {})[id]
+  if fn then core.try(fn) end
+end
+
+menubar.native_rows = native_rows
+
+---Sets the macOS menu bar's menus from config.plugins.menubar.menus (again, after they changed).
+function menubar.update_native()
+  if not native then return end
+  local titles = {}
+  for i, menu in ipairs(config.plugins.menubar.menus) do titles[i] = menu.title end
+  system.set_native_menu(titles, native_rows)
+end
+
+-- after the user module, which may change the menus
+if native then core.add_thread(menubar.update_native) end
 
 command.add(nil, {
   ["menubar:toggle"] = function()
