@@ -148,6 +148,13 @@ upstream's `release/v2.1.x`. Additions to the editor:
   with signatures, from the one at the cursor; `@@` A–Z) and `#` one in the
   workspace (`command.find_file_modes`). The empty box lists them.
 * **Touch:** tap to click, drag to scroll.
+* **A macOS app:** `cmake --build build --target mac_app` makes a development
+  `Lite XL.app` (in `~/Applications`, so Spotlight and the Dock find it;
+  `LITE_MACOS_APP_DIR`) whose `Contents/Resources` follow the build's `data/`, so
+  Lua edits need only a restart (run it again after a C change). Its settings are in
+  the user dir next to the repository (`LITE_MACOS_APP_USERDIR`), and its PATH has
+  Homebrew's, as an app started from Finder gets none from a shell. Not a release
+  bundle (meson's `-Dbundle=true` makes that).
 * **Borderless window** (`config.borderless`): the title strip moves the window
   (but not the buttons on it, `system.set_window_hit_test`'s rects), a double-click
   on it maximizes or restores, and every edge resizes.

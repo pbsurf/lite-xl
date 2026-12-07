@@ -12,7 +12,8 @@
 #   cmake --install build --prefix <dir>
 #
 # Offline: point FETCHCONTENT_SOURCE_DIR_<LUA|PCRE2|FREETYPE|SDL3|HUNSPELL|CONPTY> at unpacked sources.
-# Not ported: macOS bundles. The lpm executable is built on Linux and macOS only; lpm is also
+# macOS: `--target mac_app` makes a development Lite XL.app (no release bundles: meson's
+# --Dbundle is upstream's). The lpm executable is built on Linux and macOS only; lpm is also
 # built into lite-xl (`lite-xl lpm ...`, LITE_BUILTIN_LPM) everywhere.
 
 cmake_minimum_required(VERSION 3.20)
@@ -317,6 +318,23 @@ if(LITE_USE_SDL_RENDERER OR APPLE)
 endif()
 if(APPLE)
   target_link_libraries(lite-xl PRIVATE "-framework CoreServices" "-framework Foundation")
+  # inside a .app the data dir is Contents/Resources (src/bundle_open.m; elsewhere ignored)
+  target_compile_definitions(lite-xl PRIVATE MACOS_USE_BUNDLE)
+
+  # `cmake --build <build> --target mac_app`: a development "Lite XL.app" (found by Spotlight
+  # and the Dock) whose Resources follow the build's data/, so Lua edits need only a restart.
+  # Run it again after a build to update the app's binary.
+  set(LITE_MACOS_APP_DIR "$ENV{HOME}/Applications" CACHE PATH "Where mac_app puts Lite XL.app")
+  get_filename_component(_lite_parent "${CMAKE_CURRENT_SOURCE_DIR}" DIRECTORY)
+  set(LITE_MACOS_APP_USERDIR "${_lite_parent}/user" CACHE PATH "User dir of the app mac_app makes")
+  add_custom_target(mac_app
+    COMMAND "${CMAKE_COMMAND}" "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}" "-DBIN=${CMAKE_CURRENT_BINARY_DIR}"
+            "-DAPP_DIR=${LITE_MACOS_APP_DIR}" "-DUSERDIR=${LITE_MACOS_APP_USERDIR}"
+            "-DVERSION=${PROJECT_VERSION}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/MakeMacApp.cmake"
+    DEPENDS lite-xl run_tree
+    COMMENT "Assembling ${LITE_MACOS_APP_DIR}/Lite XL.app"
+    VERBATIM)
 endif()
 if(MSVC)
   if(NOT POLICY CMP0141)   # CMake < 3.25: no CMAKE_MSVC_DEBUG_INFORMATION_FORMAT
