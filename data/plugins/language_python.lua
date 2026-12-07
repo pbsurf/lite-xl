@@ -174,8 +174,8 @@ syntax.add {
     { pattern =  "else():",                    type = { "keyword", "normal" }                           },
     { pattern =  "try():",                     type = { "keyword", "normal" }                           },
 
-    { pattern = "lambda()%s.+:",               type = { "keyword", "normal" }                           },
-    { pattern = "class%s+()[%a_][%w_]+().*:",  type = { "keyword", "keyword2", "normal" }               },
+    { pattern = "lambda()%s.-:",               type = { "keyword", "normal" }                           },
+    { pattern = "class%s+()[%a_][%w_]+().-:",  type = { "keyword", "keyword2", "normal" }               },
 
 
     { pattern = { ":%s*", "%f[^%[%]%w_]"},                                     syntax = python_type     },
