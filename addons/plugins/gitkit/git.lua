@@ -97,18 +97,32 @@ function git.run(dir, args, options)
 end
 
 ---The top directory of the repository `path` (a file or directory) is in, or
----nil and why not. In a core thread.
+---nil and why not. In a core thread. The root is named as `path` reaches it:
+---git names its real path, which differs when `path` goes through a symlink.
 ---@param path string
 ---@return string? root, string? err
 function git.get_root(path)
   local info = system.get_file_info(path)
   local dir = path
   if not info or info.type ~= "dir" then dir = path:match("^(.*)[/\\][^/\\]*$") or path end
-  local out, err = git.run(dir, { "rev-parse", "--show-toplevel" })
+  local out, err = git.run(dir, { "rev-parse", "--show-toplevel", "--show-prefix" })
   if not out then return nil, err end
-  local root = out:match("^([^\n]+)")
-  if PLATFORM == "Windows" and root then root = root:gsub("/", "\\") end
-  return root
+  local top, prefix = out:match("^([^\n]+)\n([^\n]*)")
+  if not top then return nil, "git rev-parse: unexpected output" end
+  if PLATFORM == "Windows" then
+    top, prefix = top:gsub("/", "\\"), prefix:gsub("/", "\\")
+  end
+  if dir == top or dir:sub(1, #top + 1) == top .. PATHSEP then return top end
+  -- dir is `prefix` (empty at the top) below the root, as dir names it
+  prefix = prefix:gsub("[/\\]$", "")
+  if prefix == "" then
+    -- git also gives an empty prefix outside the work tree: dir must be top
+    if system.absolute_path(dir) == system.absolute_path(top) then return dir end
+  elseif dir:sub(-#prefix - 1) == PATHSEP .. prefix then
+    return dir:sub(1, -#prefix - 2)
+  end
+  return nil, string.format("%s is outside its repository's work tree, %s"
+    .. " (core.worktree names another path?)", dir, top)
 end
 
 ---`path`, an absolute path in `root`'s repository, relative to it with /
