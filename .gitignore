@@ -1,28 +1,34 @@
+# Build trees (meson's and CMake's, e.g. build/, build-prof/) and what they download
 /build*/
 /.build*/
 lhelper/
 submodules/
 subprojects/*/
+subprojects/.wraplock
+compile_commands.json
+
+# Packaging output (scripts/package.sh, scripts/appimage.sh and appdmg.sh make these in the
+# root; anchored: unanchored `*App*` also matched e.g. linewrapping.lua and appimage.sh,
+# case-insensitively where core.ignorecase is on, as on macOS)
 /appimage*
+/lite-xl*
+/Lite XL.app/
+/Lite XL*.dmg
+/LiteXL*
+*.tar.gz
+*.zip
+
+# Editors, tools and OS litter
 .vscode
 .cache
 .ccls-cache
 .lite-debug.log
 .run*
+.DS_Store
+/error.txt
+
+# Windows build artifacts and patches
 *.diff
 *.exe
-*.tar.gz
-*.zip
-*.DS_Store
-*App*
-compile_commands.json
-error.txt
-lite-xl*
-LiteXL*
-
 !resources/windows/*.diff
 !resources/windows/*.exe.manifest.in
-!resources/macos/*.py
-!scripts/innosetup/lite-xl@*.bmp
-!scripts/innosetup/lite-xl-banner@*.bmp
-subprojects/.wraplock
