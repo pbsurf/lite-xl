@@ -241,7 +241,11 @@ int main(int argc, char **argv) {
   SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
   SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
   SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "1");
+#ifndef __APPLE__
+  /* macOS presents the CPU-drawn surface through a texture; SDL's software renderer
+  ** gives an intermittently black window there, so let SDL pick Metal. */
   SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
+#endif
   /* Present the window surface natively (XShm on X11) rather than through a GPU
   ** renderer. SDL3's default loads the GL driver (Mesa + LLVM) and keeps
   ** window-sized textures and back buffers: ~150 MB more RSS and GPU memory for a
