@@ -433,6 +433,19 @@ top:
         const bool duplicate = e.window.timestamp - last_timestamp < SDL_MS_TO_NS(20);
         last_timestamp = e.window.timestamp;
         if (duplicate || last_hit_area != SDL_HITTEST_DRAGGABLE) goto top;
+#ifdef __APPLE__
+        /* Cocoa posts the event for the press, the release and every move over the
+        ** drag area: only the left button going down is a press (else a single click,
+        ** its press and release, would count as a double-click). */
+        {
+          static bool left_was_down;
+          float mx, my;
+          const bool left_down = SDL_GetGlobalMouseState(&mx, &my) & SDL_BUTTON_LMASK;
+          const bool pressed = left_down && !left_was_down;
+          left_was_down = left_down;
+          if (!pressed) goto top;
+        }
+#endif
         const SDL_Point press_point = last_hit_point;
 #endif
         int wx, wy;
