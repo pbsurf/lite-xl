@@ -1396,14 +1396,13 @@ static int terminal_output(terminal_t* terminal, const char* str, int len) {
 static int terminal_update(terminal_t* terminal, void (*callback)(char*, int, void*), void* data, int* total_shifts) {
   if (terminal->mode == MODE_DUMMY)
     return 0;
-  char chunk[LIBTERMINAL_CHUNK_SIZE];
-  int len, at_least_one = 0;
+  int at_least_one = 0;
   #ifdef _WIN32
     WaitForSingleObject(terminal->nonblocking_buffer_mutex, INFINITE);
     if (terminal->nonblocking_buffer_length > 0) {
       *total_shifts += terminal_output(terminal, terminal->nonblocking_buffer, terminal->nonblocking_buffer_length);
       if (callback)
-        callback(chunk, terminal->nonblocking_buffer_length, data);
+        callback(terminal->nonblocking_buffer, terminal->nonblocking_buffer_length, data);
       at_least_one = 1;
     }
     terminal->nonblocking_buffer_length = 0;
@@ -1415,7 +1414,8 @@ static int terminal_update(terminal_t* terminal, void (*callback)(char*, int, vo
     // once it has ended there's nothing to read (a read would fail again)
     if (terminal->output_ended || !terminal->master)
       return 0;
-    int chunks_processed = 0;
+    char chunk[LIBTERMINAL_CHUNK_SIZE];
+    int len, chunks_processed = 0;
     do {
       len = read(terminal->master, chunk, sizeof(chunk));
       if (len == -1 && (errno == EAGAIN || errno == EWOULDBLOCK))
@@ -1972,10 +1972,43 @@ static const char* lua_toutf8(lua_State* L, LPCWSTR str) {
 }
 #endif
 
+// Raises an error for what lua_tospawnargs can't take, before it copies anything (so that
+// nothing copied is left behind): an argument that isn't a string or a number; a variable
+// whose name isn't a string, or whose value isn't a string, a number or false.
+static void check_spawnargs(lua_State* L, int index) {
+  if (lua_type(L, index) == LUA_TTABLE) {
+    for (int i = 1; i <= 254; ++i) {
+      int type = lua_rawgeti(L, index, i);
+      lua_pop(L, 1);
+      if (type == LUA_TNIL)
+        break;
+      if (type != LUA_TSTRING && type != LUA_TNUMBER)
+        luaL_error(L, "argument %d: a string expected, got %s", i, lua_typename(L, type));
+    }
+  }
+  #if _WIN32
+    luaL_checktype(L, index + 1, LUA_TSTRING);
+  #else
+    luaL_checktype(L, index + 1, LUA_TTABLE);
+    lua_pushnil(L);
+    while (lua_next(L, index + 1) != 0) {
+      // not lua_tostring on the name: it would make a number key a string, which
+      // lua_next can't go on from
+      if (lua_type(L, -2) != LUA_TSTRING)
+        luaL_error(L, "environment: a variable's name must be a string, got %s", luaL_typename(L, -2));
+      int type = lua_type(L, -1);
+      if (type != LUA_TSTRING && type != LUA_TNUMBER && !(type == LUA_TBOOLEAN && !lua_toboolean(L, -1)))
+        luaL_error(L, "environment: %s: a string or false expected, got %s", lua_tostring(L, -2), lua_typename(L, type));
+      lua_pop(L, 1);
+    }
+  #endif
+}
+
 // Reads a program's arguments (a list at `index`) and environment (at
 // `index` + 1: a table of variables, false unsetting one; on Windows a
 // block of "NAME=value\0" strings) for spawning `path`.
 static void lua_tospawnargs(lua_State* L, int index, const char* path, char** arguments, char** environment) {
+  check_spawnargs(L, index);
   arguments[0] = (char*)path;
   arguments[1] = NULL;
   if (lua_type(L, index) == LUA_TTABLE) {
@@ -2003,14 +2036,16 @@ static void lua_tospawnargs(lua_State* L, int index, const char* path, char** ar
       lua_pop(L, 1);
     }
   #else
-    luaL_checktype(L, index + 1, LUA_TTABLE);
     lua_pushnil(L);
     int i = 0;
-    while (lua_next(L, index + 1) != 0 && i < 254) {
-      environment[i] = strdup(lua_tostring(L, -2));
-      // false unsets the variable
-      environment[i+1] = lua_isboolean(L, -1) && !lua_toboolean(L, -1) ? NULL : strdup(lua_tostring(L, -1));
-      i = i + 2;
+    // to the end (past 127 variables, the rest aren't kept), so lua_next leaves nothing
+    while (lua_next(L, index + 1) != 0) {
+      if (i < 254) {
+        environment[i] = strdup(lua_tostring(L, -2));
+        // false unsets the variable
+        environment[i+1] = lua_isboolean(L, -1) ? NULL : strdup(lua_tostring(L, -1));
+        i = i + 2;
+      }
       lua_pop(L, 1);
     }
   #endif

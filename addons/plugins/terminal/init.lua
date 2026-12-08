@@ -569,7 +569,9 @@ function TerminalView:new(options)
   self:snap_cell_width()
   self.options.environment = common.merge(options.environment, {})
   for k,v in pairs(self.options.environment) do
-    self.options.environment[k] = type(v) == "function" and v() or v
+    -- a function gives the value; nil from it leaves the variable as the editor's (not
+    -- `v() or v`, which kept the function: PWD's, before a project is open)
+    if type(v) == "function" then self.options.environment[k] = v() end
   end
   -- the directory the shell starts in
   self.cwd = self.options.environment.PWD or nil
