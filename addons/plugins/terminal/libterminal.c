@@ -103,6 +103,8 @@
 #define LIBTERMINAL_BACKBUFFER_PAGE_LINES 200
 #define LIBTERMINAL_CHUNK_SIZE 4096
 #define LIBTERMINAL_MAX_CHUNKS_PROCESSED 10
+// Windows: what a read of the output can get, and the output pipe's buffer
+#define LIBTERMINAL_WINDOWS_READ_SIZE 65536
 #define LIBTERMINAL_MAX_LINE_WIDTH 1024
 #define LIBTERMINAL_NAME_MAX 256
 // hyperlinks (OSC 8) remembered: older ones are forgotten, their cells no
@@ -279,16 +281,12 @@ typedef struct {
   long long lines_scrolled;                          // Lines ever scrolled off the top into the scrollback.
   #if _WIN32
     PROCESS_INFORMATION process_information;
-    HPCON hpcon;
+    HPCON hpcon;                                       // Closed once the program has exited (update).
     HANDLE topty;
-    HANDLE frompty;
-    char nonblocking_buffer[LIBTERMINAL_CHUNK_SIZE];   // Oh my god, I hate windows so much.
-    int nonblocking_buffer_length;
-    HANDLE nonblocking_buffer_mutex;
-    HANDLE output_event;                               // Set while nonblocking_buffer has data, or output ended.
-    HANDLE nonblocking_thread;
-    HANDLE exit_thread;                                // Closes hpcon once the child exits.
-    int closing;
+    HANDLE frompty;                                    // Our end of the output: a named pipe, read overlapped.
+    OVERLAPPED read_overlapped;                        // Its event is set once a read has completed.
+    char* read_buffer;                                 // LIBTERMINAL_WINDOWS_READ_SIZE bytes.
+    int read_pending;                                  // A read is under way, or done and not yet taken.
   #else
     int master;                                        // FD for pty.
     int slave;                                         // Its slave, held open by open_pty() (0: none).
@@ -1318,47 +1316,28 @@ static int terminal_output_chunk(terminal_t* terminal, const char* str, int len)
 }
 
 #ifdef _WIN32
-  static DWORD windows_nonblocking_thread_callback(void* data) {
-    terminal_t* terminal = (terminal_t*)data;
-    char chunk_buffer[LIBTERMINAL_CHUNK_SIZE];
-    while (1) {
-      DWORD bytes_read;
-      if (sizeof(chunk_buffer) - terminal->nonblocking_buffer_length > 0 || terminal->closing) {
-        if (terminal->closing) {
-          while (1) {
-            if (!ReadFile(terminal->frompty, chunk_buffer, sizeof(chunk_buffer), &bytes_read, NULL) || bytes_read == 0)
-              break;
-          }
-          return 0;
-        }
-        if (!ReadFile(terminal->frompty, chunk_buffer, sizeof(chunk_buffer) - terminal->nonblocking_buffer_length, &bytes_read, NULL)) {
-          WaitForSingleObject(terminal->nonblocking_buffer_mutex, INFINITE);
-          terminal->output_ended = 1;
-          SetEvent(terminal->output_event);
-          ReleaseMutex(terminal->nonblocking_buffer_mutex);
-          break;
-        }
-        if (bytes_read > 0) {
-          WaitForSingleObject(terminal->nonblocking_buffer_mutex, INFINITE);
-          memcpy(&terminal->nonblocking_buffer[terminal->nonblocking_buffer_length], chunk_buffer, bytes_read);
-          terminal->nonblocking_buffer_length += bytes_read;
-          SetEvent(terminal->output_event);
-          ReleaseMutex(terminal->nonblocking_buffer_mutex);
-        }
-      }
-      Sleep(1);
+  // The output is read without a thread: one overlapped read is always under way (or done
+  // and not yet taken), whose event, set when it completes, is what watch_source() gives
+  // to wait on. Starts the next, unless one is under way; 0 if the output has ended.
+  static int windows_start_read(terminal_t* terminal) {
+    if (terminal->read_pending)
+      return 1;
+    // done at once, it's taken as a completion too: the event is set
+    if (ReadFile(terminal->frompty, terminal->read_buffer, LIBTERMINAL_WINDOWS_READ_SIZE, NULL, &terminal->read_overlapped) || GetLastError() == ERROR_IO_PENDING) {
+      terminal->read_pending = 1;
+      return 1;
     }
     return 0;
   }
 
-  // The pseudoconsole's output only ends when it's closed, not when the child exits (its
+  // The pseudoconsole's output only ends when it's closed, not when the program exits (its
   // conhost stays): closed then, it writes what's left and ends it, as a pty does on POSIX.
-  // On a thread, as closing waits for that output to be read, which the editor does meanwhile.
-  static DWORD windows_exit_thread_callback(void* data) {
-    terminal_t* terminal = (terminal_t*)data;
-    WaitForSingleObject(terminal->process_information.hProcess, INFINITE);
-    close_pseudo_console(terminal->hpcon);
-    return 0;
+  // watch_source() gives the process to wait on too, until then.
+  static void windows_close_on_exit(terminal_t* terminal) {
+    if (terminal->hpcon && terminal->process_information.hProcess && WaitForSingleObject(terminal->process_information.hProcess, 0) == WAIT_OBJECT_0) {
+      close_pseudo_console(terminal->hpcon);
+      terminal->hpcon = NULL;
+    }
   }
 #endif
 
@@ -1398,17 +1377,32 @@ static int terminal_update(terminal_t* terminal, void (*callback)(char*, int, vo
     return 0;
   int at_least_one = 0;
   #ifdef _WIN32
-    WaitForSingleObject(terminal->nonblocking_buffer_mutex, INFINITE);
-    if (terminal->nonblocking_buffer_length > 0) {
-      *total_shifts += terminal_output(terminal, terminal->nonblocking_buffer, terminal->nonblocking_buffer_length);
-      if (callback)
-        callback(terminal->nonblocking_buffer, terminal->nonblocking_buffer_length, data);
-      at_least_one = 1;
+    if (terminal->output_ended || !terminal->frompty)
+      return 0;
+    windows_close_on_exit(terminal);
+    // the reads that have completed, each followed by the next
+    for (int reads = 0; terminal->read_pending; ++reads) {
+      if (reads == LIBTERMINAL_MAX_CHUNKS_PROCESSED)
+        return -1;
+      DWORD len;
+      if (!GetOverlappedResult(terminal->frompty, &terminal->read_overlapped, &len, FALSE)) {
+        if (GetLastError() == ERROR_IO_INCOMPLETE)
+          break;   // under way: nothing more yet
+        // closed (ERROR_BROKEN_PIPE): the pseudoconsole has been, and written all it had
+        terminal->read_pending = 0;
+        terminal->output_ended = 1;
+        break;
+      }
+      terminal->read_pending = 0;
+      if (len > 0) {
+        *total_shifts += terminal_output(terminal, terminal->read_buffer, len);
+        if (callback)
+          callback(terminal->read_buffer, len, data);
+        at_least_one = 1;
+      }
+      if (!windows_start_read(terminal))
+        terminal->output_ended = 1;
     }
-    terminal->nonblocking_buffer_length = 0;
-    if (!terminal->output_ended)
-      ResetEvent(terminal->output_event);
-    ReleaseMutex(terminal->nonblocking_buffer_mutex);
     return at_least_one;
   #else
     // once it has ended there's nothing to read (a read would fail again)
@@ -1465,49 +1459,37 @@ static int terminal_close_pty(terminal_t* terminal) {
   if (terminal->mode != MODE_PTY)
     return 0;
   #if _WIN32
-    // This has to be first, because if we don't drain the buffer in our nonblocking_thread,
-    // this call can hang. (SIGH).
-    terminal->closing = 1;
-    if (terminal->exit_thread) {
-      // it closes hpcon once the child has exited: made to now, if it hasn't
+    if (terminal->process_information.hProcess) {
       terminal_reap(terminal);
       if (!terminal->has_exited)
         TerminateProcess(terminal->process_information.hProcess, 1);
-      WaitForSingleObject(terminal->exit_thread, 5000);
-      CloseHandle(terminal->exit_thread);
-      terminal->exit_thread = NULL;
-      terminal->hpcon = NULL;
     }
+    // with a read under way, so what it writes as it closes has somewhere to go
     if (terminal->hpcon) {
       close_pseudo_console(terminal->hpcon);
       terminal->hpcon = NULL;
     }
-    if (terminal->nonblocking_thread) {
-      TerminateThread(terminal->nonblocking_thread, 0);
-      CloseHandle(terminal->nonblocking_thread);
-      terminal->nonblocking_thread = NULL;
+    if (terminal->frompty) {
+      // the read's buffer and OVERLAPPED are the system's until it has stopped
+      if (terminal->read_pending) {
+        DWORD len;
+        CancelIoEx(terminal->frompty, &terminal->read_overlapped);
+        GetOverlappedResult(terminal->frompty, &terminal->read_overlapped, &len, TRUE);
+        terminal->read_pending = 0;
+      }
+      CloseHandle(terminal->frompty);
+      terminal->frompty = NULL;
     }
     if (terminal->topty) {
       CloseHandle(terminal->topty);
       terminal->topty = NULL;
     }
-    if (terminal->frompty) {
-      CloseHandle(terminal->frompty);
-      terminal->frompty = NULL;
-    }
-    if (terminal->nonblocking_buffer_mutex) {
-      CloseHandle(terminal->nonblocking_buffer_mutex);
-      terminal->nonblocking_buffer_mutex = NULL;
-    }
-    if (terminal->output_event) {
-      CloseHandle(terminal->output_event);
-      terminal->output_event = NULL;
-    }
-    terminal->nonblocking_buffer_length = 0;
+    if (terminal->read_overlapped.hEvent)
+      CloseHandle(terminal->read_overlapped.hEvent);
+    memset(&terminal->read_overlapped, 0, sizeof(terminal->read_overlapped));
+    free(terminal->read_buffer);
+    terminal->read_buffer = NULL;
     if (terminal->process_information.hProcess) {
-      terminal_reap(terminal);
-      if (!terminal->has_exited)
-        TerminateProcess(terminal->process_information.hProcess, 1);
       CloseHandle(terminal->process_information.hProcess);
       CloseHandle(terminal->process_information.hThread);
       terminal->process_information.hProcess = NULL;
@@ -1562,7 +1544,9 @@ static void terminal_resize(terminal_t* terminal, int columns, int lines) {
   if (terminal->mode == MODE_PTY) {
     #ifdef _WIN32
       COORD size = { columns, lines };
-      resize_pseudo_console(terminal->hpcon, size);
+      // closed once the program has exited
+      if (terminal->hpcon)
+        resize_pseudo_console(terminal->hpcon, size);
     #else
       struct winsize size = { .ws_row = lines, .ws_col = columns, .ws_xpixel = 0, .ws_ypixel = 0 };
       ioctl(terminal->master, TIOCSWINSZ, &size);
@@ -1717,23 +1701,42 @@ static int terminal_spawn(terminal_t* terminal, int columns, int lines, const ch
   terminal->exit_code = terminal->exit_signal = -1;
   terminal->output_ended = 0;
   #ifdef _WIN32
-    terminal->closing = 0;
     last_error_code = 0;
     HRESULT result = S_OK;
-    SECURITY_ATTRIBUTES no_sec = { .nLength = sizeof(SECURITY_ATTRIBUTES), .bInheritHandle = TRUE, .lpSecurityDescriptor = NULL };
-    HANDLE out_pipe_pseudo_console_side, in_pipe_pseudo_console_side;
+    BOOL success = FALSE;
+    SECURITY_ATTRIBUTES inheritable = { .nLength = sizeof(SECURITY_ATTRIBUTES), .bInheritHandle = TRUE, .lpSecurityDescriptor = NULL };
+    HANDLE out_pipe_pseudo_console_side = INVALID_HANDLE_VALUE, in_pipe_pseudo_console_side = NULL;
     COORD size = { columns, lines };
-    if ((!CreatePipe(&in_pipe_pseudo_console_side, &terminal->topty, &no_sec, 0) || !CreatePipe(&terminal->frompty, &out_pipe_pseudo_console_side, &no_sec, 0)) && set_error_step("create pipes"))
-      goto error;
+    #define SPAWN_FAILED(step) do { last_error_code = GetLastError(); set_error_step(step); goto error; } while (0)
+    // The output's pipe is a named one, so that our end can be read overlapped (an anonymous
+    // pipe's can't) and waited on without a thread. Ours isn't inherited; the
+    // pseudoconsole's end is opened as a plain (synchronous) handle.
+    static LONG pipe_count;
+    wchar_t pipe_name[96];
+    _snwprintf(pipe_name, 96, L"\\\\.\\pipe\\lite-xl-terminal-%lu-%ld", (unsigned long)GetCurrentProcessId(), (long)InterlockedIncrement(&pipe_count));
+    pipe_name[95] = 0;
+    terminal->frompty = CreateNamedPipeW(pipe_name, PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+      PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, LIBTERMINAL_WINDOWS_READ_SIZE, 0, NULL);
+    if (terminal->frompty == INVALID_HANDLE_VALUE) {
+      terminal->frompty = NULL;
+      SPAWN_FAILED("create pipes");
+    }
+    out_pipe_pseudo_console_side = CreateFileW(pipe_name, GENERIC_WRITE, 0, &inheritable, OPEN_EXISTING, 0, NULL);
+    if (out_pipe_pseudo_console_side == INVALID_HANDLE_VALUE || !CreatePipe(&in_pipe_pseudo_console_side, &terminal->topty, &inheritable, 0))
+      SPAWN_FAILED("create pipes");
+    terminal->read_overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    terminal->read_buffer = malloc(LIBTERMINAL_WINDOWS_READ_SIZE);
+    if (!terminal->read_overlapped.hEvent || !terminal->read_buffer)
+      SPAWN_FAILED("create event");
     // inheriting the cursor, it asks where it is (DSR 6, answered in parsing the output)
     // and starts there, the rest of the screen kept
     result = create_pseudo_console(size, in_pipe_pseudo_console_side, out_pipe_pseudo_console_side, continues ? PSEUDOCONSOLE_INHERIT_CURSOR : 0, &terminal->hpcon);
-    if (FAILED(result) && set_error_step("create pseudoconsole"))
+    if (FAILED(result)) {
+      terminal->hpcon = NULL;
+      last_error_code = HRESULT_CODE(result);
+      set_error_step("create pseudoconsole");
       goto error;
-    terminal->nonblocking_buffer_mutex = CreateMutex(NULL, FALSE, NULL);
-    terminal->output_event = CreateEvent(NULL, TRUE, FALSE, NULL);
-    if (!terminal->nonblocking_buffer_mutex && set_error_step("create mutex"))
-      goto error;
+    }
 
     HANDLE handles_to_inherit[] = { in_pipe_pseudo_console_side, out_pipe_pseudo_console_side };
     STARTUPINFOEXW si_ex = {0};
@@ -1746,35 +1749,41 @@ static int terminal_spawn(terminal_t* terminal, int columns, int lines, const ch
     // Create the appropriately sized thread attribute list
     InitializeProcThreadAttributeList(NULL, 2, 0, &list_size);
     si_ex.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)malloc(list_size);
-    BOOL success = InitializeProcThreadAttributeList(si_ex.lpAttributeList, 2, 0, (PSIZE_T)&list_size) &&
+    success = InitializeProcThreadAttributeList(si_ex.lpAttributeList, 2, 0, (PSIZE_T)&list_size) &&
       UpdateProcThreadAttribute(si_ex.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, terminal->hpcon, sizeof(HPCON), NULL, NULL);
       UpdateProcThreadAttribute(si_ex.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles_to_inherit, sizeof(handles_to_inherit), NULL, NULL);
-    if (!success && set_error_step("update proc attribute list")) {
+    if (!success) {
+      last_error_code = GetLastError();
       DeleteProcThreadAttributeList(si_ex.lpAttributeList);
       free(si_ex.lpAttributeList);
+      set_error_step("update proc attribute list");
       goto error;
     }
 
     wchar_t* commandline = windows_command_line(pathname, argv);
     success = CreateProcessW(NULL, commandline, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, (void*)environment[0], windows_start_directory((const wchar_t*)environment[0]), &si_ex.StartupInfo, &terminal->process_information);
+    if (!success)
+      last_error_code = GetLastError();
     DeleteProcThreadAttributeList(si_ex.lpAttributeList);
     free(si_ex.lpAttributeList);
     free(commandline);
+    if (!success) {
+      set_error_step("create process");
+      goto error;
+    }
+    if (!windows_start_read(terminal)) {
+      success = FALSE;
+      SPAWN_FAILED("read the output");
+    }
+    error:
+    #undef SPAWN_FAILED
     // the pseudoconsole and the child have their own: ours would keep the output open
     // after they've closed theirs
-    CloseHandle(in_pipe_pseudo_console_side);
-    CloseHandle(out_pipe_pseudo_console_side);
-    if (!success && set_error_step("create process"))
-      goto error;
-    terminal->nonblocking_thread = CreateThread(NULL, 0, windows_nonblocking_thread_callback, terminal, 0, NULL);
-    if (!terminal->nonblocking_thread && set_error_step("create thread"))
-      goto error;
-    terminal->exit_thread = CreateThread(NULL, 0, windows_exit_thread_callback, terminal, 0, NULL);
-    if (!terminal->exit_thread && set_error_step("create thread"))
-      goto error;
-    error:
-    if (!terminal->nonblocking_thread) {
-      last_error_code = FAILED(result) ? HRESULT_CODE(result) : GetLastError();
+    if (in_pipe_pseudo_console_side)
+      CloseHandle(in_pipe_pseudo_console_side);
+    if (out_pipe_pseudo_console_side != INVALID_HANDLE_VALUE)
+      CloseHandle(out_pipe_pseudo_console_side);
+    if (!success) {
       terminal_close_pty(terminal);
       return -1;
     }
@@ -2283,22 +2292,22 @@ static int f_terminal_size(lua_State* L) {
 }
 
 
-// What system.watch_readable() takes to wake when the pty has output: its
-// fd, or on Windows an event set by the thread reading it. nil once it ended.
+// What system.watch_readable() takes to wake when the pty has output: its fd, or on
+// Windows the event of the read under way; nil once the output has ended. On Windows
+// also, as a second value, the program's process while the pseudoconsole is open: when
+// it exits, update() closes the pseudoconsole, which ends the output, so wait on both.
 static int f_terminal_watch_source(lua_State* L) {
   terminal_t* terminal = lua_toterminal(L, 1);
   if (terminal->mode != MODE_PTY)
     return 0;
   #if _WIN32
-    if (!terminal->output_event)
+    if (terminal->output_ended || !terminal->frompty)
       return 0;
-    // ended, but output read before then may not have been taken yet
-    WaitForSingleObject(terminal->nonblocking_buffer_mutex, INFINITE);
-    int ended = terminal->output_ended && terminal->nonblocking_buffer_length == 0;
-    ReleaseMutex(terminal->nonblocking_buffer_mutex);
-    if (ended)
-      return 0;
-    lua_pushinteger(L, (lua_Integer)(intptr_t)terminal->output_event);
+    lua_pushinteger(L, (lua_Integer)(intptr_t)terminal->read_overlapped.hEvent);
+    if (terminal->hpcon && terminal->process_information.hProcess) {
+      lua_pushinteger(L, (lua_Integer)(intptr_t)terminal->process_information.hProcess);
+      return 2;
+    }
   #else
     if (terminal->output_ended || !terminal->master)
       return 0;

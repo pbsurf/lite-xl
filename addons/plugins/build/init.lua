@@ -928,7 +928,7 @@ function BuildView:run(cmd, on_done)
     while true do
       local read = self:shift_selection_update()
       if read then core.redraw = true end
-      local source = terminal:watch_source()
+      local source, exit_source = terminal:watch_source()
       -- done once the output has ended, or the program exited and there's no more
       -- (a program it started in the background can keep the pty open); on
       -- Windows only once it has ended, which it does on exiting, after output
@@ -936,7 +936,8 @@ function BuildView:run(cmd, on_done)
       if not source or (not read and PLATFORM ~= "Windows" and terminal:exited()) then break end
       -- woken by output, read as soon as there's more (as the terminal's; redrawn once
       -- a frame); and now and then, to notice an exit without any
-      core.wait_for(core.watch_readable(source), 1)
+      -- (on Windows also for the program's exit, which ends the output: watch_source)
+      core.wait_for({ core.watch_readable(source), exit_source and core.watch_readable(exit_source) }, 1)
     end
     while terminal:exited() == false do coroutine.yield(0.01) end
     if job.source then core.unwatch_readable(job.source) end

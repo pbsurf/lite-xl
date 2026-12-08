@@ -666,9 +666,10 @@ function TerminalView:spawn()
       -- frame later: a pty holds little (about 1 KB on macOS), and a program with
       -- more to write waits until it's read. The redraws are still once a frame
       -- (core.run draws for background sources when the next frame is due).
-      local source = weak_table.self.terminal:watch_source()
+      -- (on Windows also for the program's exit, which ends the output: watch_source)
+      local source, exit_source = weak_table.self.terminal:watch_source()
       if not source then break end
-      core.wait_for(core.watch_readable(source))
+      core.wait_for({ core.watch_readable(source), exit_source and core.watch_readable(exit_source) })
     end
   end)
 end
@@ -1231,8 +1232,9 @@ end
 function TerminalView:close()
   if self.terminal then
     -- also wakes the thread reading it, which then ends
-    local source = self.terminal:watch_source()
+    local source, exit_source = self.terminal:watch_source()
     if source then core.unwatch_readable(source) end
+    if exit_source then core.unwatch_readable(exit_source) end
     self.terminal:close()
   end
   -- not in a node while the panel's terminal is hidden

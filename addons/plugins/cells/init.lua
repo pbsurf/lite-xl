@@ -271,9 +271,9 @@ function ReplView:spawn_reader()
       local shifts = weak.self:shift_selection_update()
       core.redraw = shifts or core.redraw
       -- as the terminal's: read again as soon as there's more, redrawn once a frame
-      local source = weak.self.terminal:watch_source()
+      local source, exit_source = weak.self.terminal:watch_source()
       if not source then break end
-      core.wait_for(core.watch_readable(source))
+      core.wait_for({ core.watch_readable(source), exit_source and core.watch_readable(exit_source) })
     end
   end)
 end
