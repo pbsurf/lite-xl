@@ -1464,11 +1464,10 @@ static int terminal_close_pty(terminal_t* terminal) {
       if (!terminal->has_exited)
         TerminateProcess(terminal->process_information.hProcess, 1);
     }
-    // with a read under way, so what it writes as it closes has somewhere to go
-    if (terminal->hpcon) {
-      close_pseudo_console(terminal->hpcon);
-      terminal->hpcon = NULL;
-    }
+    // Our end of the output is closed first: what the pseudoconsole still writes is unwanted,
+    // and before Windows 11 24H2 Windows' own ClosePseudoConsole waits until it has written
+    // it, which with no one reading (on this thread) could be forever. A closed pipe fails
+    // its writes instead.
     if (terminal->frompty) {
       // the read's buffer and OVERLAPPED are the system's until it has stopped
       if (terminal->read_pending) {
@@ -1479,6 +1478,10 @@ static int terminal_close_pty(terminal_t* terminal) {
       }
       CloseHandle(terminal->frompty);
       terminal->frompty = NULL;
+    }
+    if (terminal->hpcon) {
+      close_pseudo_console(terminal->hpcon);
+      terminal->hpcon = NULL;
     }
     if (terminal->topty) {
       CloseHandle(terminal->topty);
