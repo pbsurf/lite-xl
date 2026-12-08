@@ -11,9 +11,12 @@ setlocal EnableDelayedExpansion
 set "build=%~dp0..\build"
 if exist "%build%" (
   del /q "%build%\*.old" 2>nul
+  rem build\addons: the modules built; build\data\addons: the run tree's copies of them
   for /r "%build%\addons" %%F in (*.old) do del /q "%%F" 2>nul
+  for /r "%build%\data\addons" %%F in (*.old) do del /q "%%F" 2>nul
   for %%F in ("%build%\lite-xl.exe") do call :move_if_in_use "%%~fF"
   for /r "%build%\addons" %%F in (*.dll) do call :move_if_in_use "%%~fF"
+  for /r "%build%\data\addons" %%F in (*.dll) do call :move_if_in_use "%%~fF"
 )
 call "%~dp0msvc.bat" start "" /b /wait /belownormal ninja -C build %*
 exit /b %errorlevel%
