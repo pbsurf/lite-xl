@@ -4,7 +4,7 @@
 
 - Windows (Setup): [32-bit][win32-setup], [64-bit][win64-setup]
 - Linux (64-bit): [AppImage][linux64-appimage], [tarball][linux64-tarball]
-- macOS: [Universal][mac-dmg], [Intel][macintel-dmg], [Apple Silicon][macarm-dmg]
+- macOS: [Universal][mac-zip], [Intel][macintel-zip], [Apple Silicon][macarm-zip]
 
 Other downloads such as ZIP files for Windows and lightweight releases are available below.
 
@@ -32,8 +32,8 @@ Please go to [changelog.md] for detailed description of all the changes.
 [win64-setup]:      https://github.com/lite-xl/lite-xl/releases/download/${RELEASE_TAG}/LiteXL-${RELEASE_TAG}-addons-x86_64-setup.exe
 [linux64-appimage]: https://github.com/lite-xl/lite-xl/releases/download/${RELEASE_TAG}/LiteXL-${RELEASE_TAG}-addons-x86_64.AppImage
 [linux64-tarball]:  https://github.com/lite-xl/lite-xl/releases/download/${RELEASE_TAG}/lite-xl-${RELEASE_TAG}-addons-linux-x86_64-portable.tar.gz
-[mac-dmg]:          https://github.com/lite-xl/lite-xl/releases/download/${RELEASE_TAG}/lite-xl-${RELEASE_TAG}-macos-universal.dmg
-[macintel-dmg]:     https://github.com/lite-xl/lite-xl/releases/download/${RELEASE_TAG}/lite-xl-${RELEASE_TAG}-macos-x86_64.dmg
-[macarm-dmg]:       https://github.com/lite-xl/lite-xl/releases/download/${RELEASE_TAG}/lite-xl-${RELEASE_TAG}-macos-arm64.dmg
+[mac-zip]:          https://github.com/lite-xl/lite-xl/releases/download/${RELEASE_TAG}/lite-xl-${RELEASE_TAG}-macos-universal.zip
+[macintel-zip]:     https://github.com/lite-xl/lite-xl/releases/download/${RELEASE_TAG}/lite-xl-${RELEASE_TAG}-macos-x86_64.zip
+[macarm-zip]:       https://github.com/lite-xl/lite-xl/releases/download/${RELEASE_TAG}/lite-xl-${RELEASE_TAG}-macos-arm64.zip
 [README]:           https://github.com/lite-xl/lite-xl?tab=readme-ov-file#installing-prebuilt
 [changelog.md]:     https://github.com/lite-xl/lite-xl/blob/${RELEASE_TAG}/changelog.md

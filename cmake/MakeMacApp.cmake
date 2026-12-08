@@ -3,7 +3,7 @@
 # resources/macos/Info.plist.in whose LSEnvironment gives the app a user dir and a PATH
 # with Homebrew, which apps started from Finder or Spotlight don't inherit from a shell.
 # Usage: cmake -DSRC=<source dir> -DBIN=<build dir> -DAPP_DIR=<dir> -DUSERDIR=<dir>
-#              -DVERSION=<x.y.z> -P MakeMacApp.cmake
+#              -DVERSION=<x.y.z> -DLITE_MACOS_MIN=<x.y> -P MakeMacApp.cmake
 
 set(app "${APP_DIR}/Lite XL.app")
 set(contents "${app}/Contents")

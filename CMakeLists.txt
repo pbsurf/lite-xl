@@ -12,9 +12,9 @@
 #   cmake --install build --prefix <dir>
 #
 # Offline: point FETCHCONTENT_SOURCE_DIR_<LUA|PCRE2|FREETYPE|SDL3|HUNSPELL|CONPTY> at unpacked sources.
-# macOS: `--target mac_app` makes a development Lite XL.app (no release bundles: meson's
-# --Dbundle is upstream's). The lpm executable is built on Linux and macOS only; lpm is also
-# built into lite-xl (`lite-xl lpm ...`, LITE_BUILTIN_LPM) everywhere.
+# macOS: `--target mac_app` makes a development Lite XL.app; LITE_MACOS_BUNDLE installs a
+# release one (scripts/release-macos.sh). The lpm executable is built on Linux and macOS
+# only; lpm is also built into lite-xl (`lite-xl lpm ...`, LITE_BUILTIN_LPM) everywhere.
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -94,12 +94,22 @@ set(PROJECT_VERSION "${LITE_VERSION_STR}")
 set(PROJECT_ASSEMBLY_VERSION "${CMAKE_PROJECT_VERSION}.0")
 
 #===============================================================================
-# Architecture tuple, <cpu family>-<system> as in meson
+# Architecture tuple, <cpu family>-<system>: in native modules' file names, and what lite-xl
+# and its lpm report. macOS: the target's architecture, which can differ from the host's
+# (CMAKE_OSX_ARCHITECTURES); for more than one (a universal build) there's none: each slice
+# of the executable knows its own (src/main.c, lpm.c), and the modules are named without it.
 #===============================================================================
-if(LITE_ARCH_TUPLE)
+list(LENGTH CMAKE_OSX_ARCHITECTURES _lite_osx_arch_count)
+if(APPLE AND _lite_osx_arch_count GREATER 1 AND NOT LITE_ARCH_TUPLE)
+  set(arch_tuple "")
+elseif(LITE_ARCH_TUPLE)
   set(arch_tuple "${LITE_ARCH_TUPLE}")
 else()
-  string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _cpu)
+  if(APPLE AND _lite_osx_arch_count EQUAL 1)
+    string(TOLOWER "${CMAKE_OSX_ARCHITECTURES}" _cpu)
+  else()
+    string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _cpu)
+  endif()
   if(_cpu MATCHES "^(amd64|x86_64|x64)$")
     set(_cpu x86_64)
   elseif(_cpu MATCHES "^(arm64|aarch64)$")
@@ -312,11 +322,18 @@ endif()
 target_link_libraries(lite-xl PRIVATE lite_lua ${lite_pcre2} ${lite_freetype} ${lite_sdl})
 target_compile_definitions(lite-xl PRIVATE
   "LITE_PROJECT_VERSION_STR=\"${LITE_VERSION_STR}\""
-  "LITE_ARCH_TUPLE=\"${arch_tuple}\"")
+  $<$<BOOL:${arch_tuple}>:LITE_ARCH_TUPLE=\"${arch_tuple}\">)
 if(LITE_USE_SDL_RENDERER OR APPLE)
   target_compile_definitions(lite-xl PRIVATE LITE_USE_SDL_RENDERER)
 endif()
 if(APPLE)
+  # the oldest macOS the app says it runs on (Info.plist): the deployment target when one is
+  # set (scripts/release-macos.sh does), else 11.0
+  if(CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(LITE_MACOS_MIN "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+  else()
+    set(LITE_MACOS_MIN "11.0")
+  endif()
   target_link_libraries(lite-xl PRIVATE "-framework CoreServices" "-framework Foundation" "-framework AppKit")
   # inside a .app the data dir is Contents/Resources (src/bundle_open.m; elsewhere ignored)
   target_compile_definitions(lite-xl PRIVATE MACOS_USE_BUNDLE)
@@ -330,7 +347,7 @@ if(APPLE)
   add_custom_target(mac_app
     COMMAND "${CMAKE_COMMAND}" "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}" "-DBIN=${CMAKE_CURRENT_BINARY_DIR}"
             "-DAPP_DIR=${LITE_MACOS_APP_DIR}" "-DUSERDIR=${LITE_MACOS_APP_USERDIR}"
-            "-DVERSION=${PROJECT_VERSION}"
+            "-DVERSION=${PROJECT_VERSION}" "-DLITE_MACOS_MIN=${LITE_MACOS_MIN}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/MakeMacApp.cmake"
     DEPENDS lite-xl run_tree
     COMMENT "Assembling ${LITE_MACOS_APP_DIR}/Lite XL.app"
@@ -361,7 +378,7 @@ if(LITE_BUILTIN_LPM)
     LPM_LITE_XL LPM_NO_GIT LPM_NO_NETWORK LPM_NO_EXTRACT
     "LPM_VERSION=\"1.4.9\""
     "LPM_DEFAULT_RELEASE=\"\""
-    "LPM_ARCH_TUPLE=\"${arch_tuple}\"")
+    $<$<BOOL:${arch_tuple}>:LPM_ARCH_TUPLE=\"${arch_tuple}\">)
   if(MSVC)
     target_compile_definitions(lite_lpm PRIVATE _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
     target_compile_options(lite_lpm PRIVATE /utf-8)
@@ -397,12 +414,18 @@ elseif(APPLE)
 else()
   set(module_ext so)
 endif()
+# universal: <module>.lib, which package.cpath tries after <module>.<arch_tuple>.lib
+if(arch_tuple)
+  set(module_suffix ".${arch_tuple}.${module_ext}")
+else()
+  set(module_suffix ".${module_ext}")
+endif()
 
 add_library(libterminal MODULE addons/plugins/terminal/libterminal.c)
 set_target_properties(libterminal PROPERTIES
   PREFIX ""
   OUTPUT_NAME libterminal
-  SUFFIX ".${arch_tuple}.${module_ext}"
+  SUFFIX "${module_suffix}"
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/addons/plugins/terminal"
   LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/addons/plugins/terminal")
 target_include_directories(libterminal PRIVATE resources/include)
@@ -495,7 +518,7 @@ if(LITE_SPELLCHECK)
   set_target_properties(hunspell_module PROPERTIES
     PREFIX ""
     OUTPUT_NAME hunspell
-    SUFFIX ".${arch_tuple}.${module_ext}"
+    SUFFIX "${module_suffix}"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/addons/plugins/spellcheck"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/addons/plugins/spellcheck")
   target_include_directories(hunspell_module PRIVATE resources/include)
@@ -563,7 +586,25 @@ endforeach()
 # Install
 #===============================================================================
 include(GNUInstallDirs)
-if(LITE_PORTABLE OR WIN32)
+# macOS: the install prefix is "<dir>/Lite XL.app", laid out as a release bundle: the
+# executable in Contents/MacOS, the data dir in Contents/Resources (found there at runtime,
+# src/bundle_open.m), the icon and Info.plist. scripts/release-macos.sh installs so.
+if(APPLE)
+  option(LITE_MACOS_BUNDLE "Install as a release Lite XL.app (prefix: the .app's path)" OFF)
+endif()
+if(LITE_MACOS_BUNDLE)
+  set(lite_bindir "Contents/MacOS")
+  set(lite_docdir "Contents/Resources")
+  set(lite_datadir "Contents/Resources")
+  string(TIMESTAMP CURRENT_YEAR "%Y")
+  # Info.plist.in's @PROJECT_VERSION@: the release version, not the "(git-...)" string
+  set(_lite_plist_version "${PROJECT_VERSION}")
+  set(PROJECT_VERSION "${CMAKE_PROJECT_VERSION}")
+  configure_file(resources/macos/Info.plist.in "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" @ONLY)
+  set(PROJECT_VERSION "${_lite_plist_version}")
+  install(FILES "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" DESTINATION Contents)
+  install(FILES resources/icons/icon.icns DESTINATION Contents/Resources)
+elseif(LITE_PORTABLE OR WIN32)
   set(lite_bindir ".")
   set(lite_docdir "doc")
   set(lite_datadir "data")

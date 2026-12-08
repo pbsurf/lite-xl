@@ -109,115 +109,36 @@ jobs:
             lite-xl-${{ env.INSTALL_REF }}-linux-x86_64-portable.tar.gz
             LiteXL-${{ env.INSTALL_REF }}-x86_64.AppImage
 
+  # the CMake build (scripts/release-macos.sh): Lite XL.app, zipped; x86_64 and universal
+  # cross-compiled on the Apple silicon runner
   build_macos:
-    name: macOS
+    name: macOS (${{ matrix.arch }})
     needs: release
     strategy:
       matrix:
-        config:
-          - { arch: x86_64, runner: macos-13 } # macos-13 uses x86_64
-          - { arch: arm64, runner: macos-14 } # macos-14 / latest uses M1
-
-    runs-on: ${{ matrix.config.runner }}
-    env:
-      CC: clang
-      CXX: clang++
+        arch: [arm64, x86_64, universal]
+    runs-on: macos-15
 
     steps:
-      - name: System Information
-        run: |
-          system_profiler SPSoftwareDataType
-          bash --version
-          gcc -v
-          xcodebuild -version
-
       - name: Set Environment Variables
-        run: |
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          echo "INSTALL_REF=${{ needs.release.outputs.version }}" >> "$GITHUB_ENV"
-          echo "INSTALL_NAME=lite-xl-${{ needs.release.outputs.version }}-macos-${{ matrix.config.arch }}" >> "$GITHUB_ENV"
+        run: echo "INSTALL_REF=${{ needs.release.outputs.version }}" >> "$GITHUB_ENV"
 
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Python Setup
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
       - name: Install Dependencies
-        run: |
-          brew install bash md5sha1sum cmake
-          pip install meson ninja dmgbuild
+        run: brew install ninja
 
-      - name: Build
+      - name: Build and Package
         run: |
-          bash --version
-          bash scripts/build.sh --bundle --debug --forcefallback --release --lto
-
-      - name: Create DMG Image
-        run: |
-          bash scripts/package.sh --version ${INSTALL_REF} --debug --dmg --release
+          cmake --version
+          bash scripts/release-macos.sh --version ${INSTALL_REF} --arch ${{ matrix.arch }} --debug
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: macOS DMG Images (${{ matrix.config.arch }})
-          path: |
-            ${{ env.INSTALL_NAME }}.dmg
-
-  build_macos_universal:
-    name: macOS (Universal)
-    needs: [release, build_macos]
-    runs-on: macos-14
-
-    steps:
-      - name: System Information
-        run: |
-          system_profiler SPSoftwareDataType
-          bash --version
-          gcc -v
-          xcodebuild -version
-
-      - name: Set Environment Variables
-        run: |
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          echo "INSTALL_BASE=lite-xl-${{ needs.release.outputs.version }}-macos" >> "$GITHUB_ENV"
-
-      - uses: actions/checkout@v4
-
-      - name: Download Artifacts
-        uses: actions/download-artifact@v4
-        id: download
-        with:
-          pattern: macOS DMG Images *
-          merge-multiple: true
-          path: dmgs-original
-
-      - name: Python Setup
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install dmgbuild
-        run: pip install dmgbuild
-
-      - name: Prepare DMG Images
-        run: |
-          mkdir -p dmgs-normal
-          mv -v "${{ steps.download.outputs.download-path }}/$INSTALL_BASE-"{x86_64,arm64}.dmg dmgs-normal
-
-      - name: Create Universal DMGs
-        run: |
-          bash --version
-          bash scripts/make-universal-binaries.sh dmgs-normal "$INSTALL_BASE-universal"
-
-      - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: macOS DMG Images (Universal)
-          path: |
-            ${{ env.INSTALL_BASE }}-universal.dmg
+          name: macOS Artifacts (${{ matrix.arch }})
+          path: lite-xl-${{ env.INSTALL_REF }}-macos-${{ matrix.arch }}.zip
 
   # the CMake build with MSVC, every dependency built statically (CMakeLists.txt); x86_64
   build_windows_msvc:
@@ -273,7 +194,7 @@ jobs:
     name: Upload Release Artifacts
     runs-on: ubuntu-latest
     needs:
-      [release, build_linux, build_macos, build_macos_universal, build_windows_msvc]
+      [release, build_linux, build_macos, build_windows_msvc]
     permissions:
       contents: write
 
@@ -292,4 +213,4 @@ jobs:
           omitNameDuringUpdate: true
           omitPrereleaseDuringUpdate: true
           allowUpdates: true
-          artifacts: "*.exe,*.zip,*.tar.gz,*.dmg,*.AppImage"
+          artifacts: "*.exe,*.zip,*.tar.gz,*.AppImage"

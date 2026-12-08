@@ -2,6 +2,7 @@ name: CI
 
 # Pushes and PRs build Linux x86_64 and Windows x86_64 (MSVC). The other platforms
 # (macOS, Windows MSYS2) build only when started by hand with "all_platforms" checked.
+# All of them with the CMake build.
 # A push to master that builds on both then updates the "nightly" pre-release (job nightly).
 
 on:
@@ -79,83 +80,38 @@ jobs:
           path: lite-xl-windows-x86_64-msvc.zip
           compression-level: 0
 
+  # the CMake build, as release.yml's (scripts/release-macos.sh): Lite XL.app, zipped; x86_64
+  # and universal cross-compiled on the Apple silicon runner
   build_macos:
-    name: macOS
+    name: macOS (${{ matrix.arch }})
     if: ${{ inputs.all_platforms }}
     strategy:
       matrix:
-        config:
-          - { arch: x86_64, runner: macos-15-intel }
-          - { arch: arm64, runner: macos-15 }
-
-    runs-on: ${{ matrix.config.runner }}
-    env:
-      CC: clang
-      CXX: clang++
+        arch: [arm64, x86_64, universal]
+    runs-on: macos-15
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
-
-      - name: Python Setup
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.11"
 
       - name: Install Dependencies
+        run: brew install ninja
+
+      - name: Build and Package
         run: |
-          brew install bash md5sha1sum
-          pip install meson ninja dmgbuild
+          cmake --version
+          bash scripts/release-macos.sh --arch ${{ matrix.arch }} --debug
 
-      - name: Build
-        run: bash scripts/build.sh --bundle --debug --forcefallback
-
-      - name: Create DMG Image
-        run: bash scripts/package.sh --debug --dmg
-
-      - name: Upload DMG Image
+      - name: Upload Artifacts
         uses: actions/upload-artifact@v5
         with:
-          name: macOS DMG Images (${{ matrix.config.arch }})
-          path: lite-xl-macos-${{ matrix.config.arch }}.dmg
+          name: lite-xl-macos-${{ matrix.arch }}
+          path: lite-xl-macos-${{ matrix.arch }}.zip
           compression-level: 0
 
-  build_macos_universal:
-    name: macOS (Universal)
-    if: ${{ inputs.all_platforms }}
-    runs-on: macos-15
-    needs: build_macos
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
-
-      - name: Setup Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.11"
-
-      - name: Install dmgbuild
-        run: pip install dmgbuild
-
-      - name: Download artifacts
-        uses: actions/download-artifact@v6
-        id: download
-        with:
-          pattern: macOS DMG Images *
-          merge-multiple: true
-          path: dmgs-original
-
-      - name: Make universal bundles
-        run: bash scripts/make-universal-binaries.sh ${{ steps.download.outputs.download-path }} lite-xl-macos-universal
-
-      - name: Upload DMG Image
-        uses: actions/upload-artifact@v5
-        with:
-          name: macOS DMG Images (Universal)
-          path: lite-xl-macos-universal.dmg
-          compression-level: 0
-
+  # the CMake build with MinGW-w64 (MSYS2's MINGW64): every dependency fetched and built
+  # statically, as with MSVC; the GCC runtime linked in too, so the package needs no MinGW
+  # DLLs (checked below)
   build_windows_msys2:
     name: Windows (x86_64) (MSYS2)
     if: ${{ inputs.all_platforms }}
@@ -173,29 +129,34 @@ jobs:
         with:
           msystem: MINGW64
           install: >-
-            base-devel
-            git
             zip
-            patch
           pacboy: >-
             gcc:p
-            meson:p
             cmake:p
             ninja:p
-            pkg-config:p
-            ca-certificates:p
+            ntldd:p
 
       - name: Build
-        run: bash scripts/build.sh -U --debug --forcefallback
+        run: |
+          cmake --version
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_EXE_LINKER_FLAGS=-static -DCMAKE_SHARED_LINKER_FLAGS=-static \
+            -DCMAKE_MODULE_LINKER_FLAGS=-static
+          cmake --build build
 
       - name: Package
-        run: bash scripts/package.sh --debug --binary
+        run: |
+          cmake --install build --prefix "$PWD/lite-xl" --strip
+          # every executable and DLL we built should need only Windows' own DLLs
+          deps=$(find lite-xl -name '*.exe' -o -name '*.dll' | xargs -I{} ntldd {} | grep -i mingw || true)
+          if [ -n "$deps" ]; then echo "MinGW DLLs needed: $deps"; exit 1; fi
+          zip -9r lite-xl-windows-x86_64-msys2.zip lite-xl
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v5
         with:
           name: lite-xl-windows-x86_64-msys2
-          path: lite-xl-windows-x86_64.zip
+          path: lite-xl-windows-x86_64-msys2.zip
           compression-level: 0
 
   # The "nightly" pre-release: the Linux and Windows (MSVC) packages of master's latest
