@@ -84,13 +84,6 @@ jobs:
         if: false
         run: sudo apt-get update
 
-      # disabled as the dependencies are already installed
-      - name: Install Dependencies
-        if: false
-        run: |
-          bash scripts/install-dependencies.sh --debug
-          sudo apt-get install -y ccache
-
       # the CMake build, with SDL, FreeType and PCRE2 built in; in the manylinux build box,
       # whose old glibc the binary then needs at least
       - name: Build and Package

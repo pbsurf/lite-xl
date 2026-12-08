@@ -1,31 +1,30 @@
 # Scripts
 
-Various scripts and configurations used to configure, build, and package Lite XL.
+Scripts used to build, run, package and work on Lite XL. The build itself is CMake's
+(`CMakeLists.txt`, `cmake/`).
 
-### Build
+### Build and run
 
-- **build.sh**
-- **build-packages.sh**: In root directory, as all in one script; relies to the
-  ones in this directory.
+- **run.sh**:        Builds Lite XL (configuring `build/` the first time) and runs it from
+                     the source tree, with a separate user dir.
+- **lpm**:           Runs lpm, the plugin manager, for the editor `run.sh` runs.
+- **configure.bat**, **build.bat**, **run.bat**, **msvc.bat**: The same on Windows, with MSVC.
 
 ### Package
 
-- **appdmg.sh**:    Create a macOS DMG image using [dmgbuild][1].
-- **appimage.sh**:  [AppImage][2] builder.
-- **innosetup.sh**: Creates a 32/64 bit [InnoSetup][3] installer package.
-- **package.sh**:   Creates all binary / DMG image / installer / source packages.
+- **release-linux.sh**:          The Linux packages: a portable `.tar.gz` and an [AppImage][1].
+- **release-macos.sh**:          The macOS package: `Lite XL.app`, zipped (arm64, x86_64 or universal).
+- **innosetup/**:                The [Inno Setup][2] script template (configured by CMake) and
+                                 images for the Windows installer.
+- **generate-release-notes.sh**: Generates the release notes for a release.
 
 ### Utility
 
-- **common.sh**:                 Common functions used by other scripts.
-- **install-dependencies.sh**:   Installs required applications to build, package
-                                 and run Lite XL, mainly useful for CI and documentation purpose.
-                                 Preferably not to be used in user systems.
-- **fontello-config.json**:      Used by the icons generator.
-- **generate_header.sh**:        Generates a header file for native plugin API
-- **keymap-generator**:          Generates a JSON file containing the keymap
-- **generate-release-notes.sh**: Generates a release note for Lite XL releases.
+- **lxeval**:               Evaluates Lua in a running Lite XL (with the repl plugin).
+- **screenshot**:           Saves what a running Lite XL draws as a PNG.
+- **fontello-config.json**: Used by the icons generator.
+- **generate_header.sh**:   Generates the header file for the native plugin API.
+- **keymap-generator**:     Generates a JSON file containing the keymap.
 
-[1]: https://github.com/dmgbuild/dmgbuild
-[2]: https://docs.appimage.org/
-[3]: https://jrsoftware.org/isinfo.php
+[1]: https://docs.appimage.org/
+[2]: https://jrsoftware.org/isinfo.php

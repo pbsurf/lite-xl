@@ -154,7 +154,7 @@ upstream's `release/v2.1.x`. Additions to the editor:
   Lua edits need only a restart (run it again after a C change). Its settings are in
   the user dir next to the repository (`LITE_MACOS_APP_USERDIR`), and its PATH has
   Homebrew's, as an app started from Finder gets none from a shell. Not a release
-  bundle (meson's `-Dbundle=true` makes that).
+  bundle (`scripts/release-macos.sh` makes that).
 * **Borderless window** (`config.borderless`): the title strip moves the window
   (but not the buttons on it, `system.set_window_hit_test`'s rects), a double-click
   on it maximizes or restores, and every edge resizes.
@@ -420,37 +420,30 @@ These color themes are bundled with all releases of Lite XL by default.
 
 ## Quick Build Guide
 
-If you compile Lite XL yourself, it is recommended to use the script
-`build-packages.sh`:
+Lite XL builds with CMake (3.20+) and a C and C++ compiler. The dependencies are
+downloaded and built by the build itself; on Linux the system's SDL3, FreeType and
+PCRE2 are used instead (e.g. Debian's `libsdl3-dev libfreetype-dev libpcre2-dev`).
+The options are described at the top of `CMakeLists.txt`.
 
 ```sh
-bash build-packages.sh -h
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+cmake --install build --prefix <prefix>
 ```
 
-The script will run Meson and create a tar compressed archive with the application or,
-for Windows, a zip file. Lite XL can be easily installed
-by unpacking the archive in any directory of your choice.
+where `<prefix>` might be `/usr/local`, `/usr` or `/opt/lite-xl`. Add
+`-DLITE_PORTABLE=ON` for a portable layout (the executable with `data/` beside it,
+as on Windows), or on macOS `-DLITE_MACOS_BUNDLE=ON` with `--prefix "<dir>/Lite XL.app"`
+for an app bundle. The install is relocatable: it finds its data relative to the
+executable.
 
-Otherwise the following is an example of basic commands if you want to customize
-the build:
+To work on Lite XL, `scripts/run.sh` (Windows: `scripts\run.bat`) builds it and runs it
+from the source tree. The release packages are made by:
 
-```sh
-meson setup --buildtype=release --prefix <prefix> build
-meson compile -C build
-DESTDIR="$(pwd)/lite-xl" meson install --skip-subprojects -C build
-```
-
-where `<prefix>` might be one of `/`, `/usr` or `/opt`, the default is `/`.
-To build a bundle application on macOS:
-
-```sh
-meson setup --buildtype=release --Dbundle=true --prefix / build
-meson compile -C build
-DESTDIR="$(pwd)/Lite XL.app" meson install --skip-subprojects -C build
-```
-
-Please note that the package is relocatable to any prefix and the option prefix
-affects only the place where the application is actually installed.
+* `scripts/release-linux.sh`: the portable `.tar.gz` and the AppImage;
+* `scripts/release-macos.sh`: `Lite XL.app`, zipped (`--arch arm64|x86_64|universal`);
+* on Windows, the steps of `.github/workflows/release.yml`'s `build_windows_msvc` job
+  (a portable `.zip` and an Inno Setup installer).
 
 ## Installing Prebuilt
 
@@ -467,10 +460,11 @@ Lite XL will load and store all your configurations and plugins in the folder.
 
 ### macOS
 
-We provide DMG files for macOS. Simply drag the program into your Applications folder.
+We provide ZIP files for macOS (Apple Silicon, Intel and Universal). Unzip and drag
+`Lite XL.app` into your Applications folder.
 
 > **Important**
-> Newer versions of Lite XL are signed with a self-signed certificate,
+> Lite XL is not signed with an Apple Developer ID,
 > so you'll have to follow these steps when running Lite XL for the first time.
 >
 > 1. Find Lite XL in Finder (do not open it in Launchpad).
@@ -480,7 +474,7 @@ We provide DMG files for macOS. Simply drag the program into your Applications f
 > The correct steps may vary between macOS versions, so you should refer to
 > the [macOS User Guide](https://support.apple.com/en-my/guide/mac-help/mh40616/mac).
 >
-> On an older version of Lite XL, you will need to run these commands instead:
+> If that doesn't work (e.g. on an older version of Lite XL), run this command instead:
 > 
 > ```sh
 > # clears attributes from the directory

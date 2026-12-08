@@ -1,9 +1,0 @@
-[wrap-git]
-directory = freetype-master
-url = https://gitlab.freedesktop.org/freetype/freetype.git
-revision = master
-depth = 1
-
-[provide]
-freetype2 = freetype_dep
-freetype = freetype_dep

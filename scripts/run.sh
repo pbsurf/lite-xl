@@ -4,9 +4,9 @@
 # The build makes <build>/data, the data dir with links into data/ (cmake/MakeRunTree.cmake),
 # so Lua edits take effect on restart. lite-xl finds its data dir relative to the real
 # executable path (<prefix>/bin -> <prefix>/share/lite-xl), so this runs a copy of the
-# binary in a prefix, build/run, whose share/lite-xl is a link to <build>/data. The build is
-# CMake's (CMakeLists.txt; meson.build is upstream's, not used here), configured on the
-# first run, and runs CMAKE_BUILD_PARALLEL_LEVEL jobs (default 2).
+# binary in a prefix, build/run, whose share/lite-xl is a link to <build>/data. The build
+# (CMakeLists.txt) is configured on the first run, and runs CMAKE_BUILD_PARALLEL_LEVEL jobs
+# (default 2).
 #
 # Usage: scripts/run.sh [lite-xl args...]     e.g. scripts/run.sh ~/projects/foo
 #
@@ -23,8 +23,9 @@ build=${LITE_BUILD:-$src/build}
 prefix=$build/run
 
 if [ ! -f "$build/CMakeCache.txt" ]; then
+  # a build.ninja without a CMakeCache.txt: left from the meson build this repo had
   if [ -e "$build/build.ninja" ]; then
-    echo "$build is a meson build dir; remove it (or set LITE_BUILD) to build with CMake" >&2
+    echo "$build is an old meson build dir; remove it (or set LITE_BUILD)" >&2
     exit 1
   fi
   # compile_commands.json: clangd finds it in build/

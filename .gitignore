@@ -1,19 +1,16 @@
-# Build trees (meson's and CMake's, e.g. build/, build-prof/) and what they download
+# Build trees (e.g. build/, build-prof/, build-release-macos-arm64/) and what they download
 /build*/
 /.build*/
 lhelper/
 submodules/
-subprojects/*/
-subprojects/.wraplock
 compile_commands.json
 
-# Packaging output (scripts/package.sh, scripts/appimage.sh and appdmg.sh make these in the
-# root; anchored: unanchored `*App*` also matched e.g. linewrapping.lua and appimage.sh,
-# case-insensitively where core.ignorecase is on, as on macOS)
+# Packaging output (scripts/release-linux.sh and release-macos.sh make these in the root;
+# anchored: unanchored `*App*` also matched e.g. linewrapping.lua, case-insensitively where
+# core.ignorecase is on, as on macOS)
 /appimage*
 /lite-xl*
 /Lite XL.app/
-/Lite XL*.dmg
 /LiteXL*
 *.tar.gz
 *.zip

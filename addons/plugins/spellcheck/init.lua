@@ -144,7 +144,7 @@ function get_checker(on_ready)
   if checker or load_error then return checker end
   local ok, hunspell = pcall(require, "plugins.spellcheck.hunspell")
   if not ok then
-    load_error = "native module missing (built by lite-xl's meson or CMake build): " .. hunspell
+    load_error = "native module missing (built by lite-xl's CMake build): " .. hunspell
   else
     local dict = config.plugins.spellcheck.dictionary
     if dict == default_dictionary and not (system.get_file_info(dict .. ".aff") and system.get_file_info(dict .. ".dic")) then

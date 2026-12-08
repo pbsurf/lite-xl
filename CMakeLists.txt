@@ -1,11 +1,11 @@
-# CMake build for Lite XL, the one scripts/run.sh uses; meson.build is upstream's (and CI's).
+# CMake build for Lite XL: the only one (scripts/run.sh, the release scripts and CI use it).
 #
 # All dependencies (Lua, PCRE2, FreeType, SDL3; hunspell for spellcheck) are downloaded as
 # hash-pinned release tarballs with FetchContent and built statically in-tree, so the only
 # tools needed are CMake (3.20+), a C and C++ compiler and, on Windows, nothing else: no
 # Python, Git or pkg-config.  On Linux the system's SDL3, FreeType and PCRE2 are used
-# instead by default (LITE_SYSTEM_SDL, LITE_SYSTEM_FREETYPE, LITE_SYSTEM_PCRE2), as the
-# meson build does.
+# instead by default (LITE_SYSTEM_SDL, LITE_SYSTEM_FREETYPE, LITE_SYSTEM_PCRE2), as
+# distributions expect.
 #
 #   cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 #   cmake --build build
@@ -213,7 +213,7 @@ else()
   set(lite_freetype freetype)
 endif()
 
-# ---- SDL3, static, with the features as upstream's scripts/build.sh, plus the file dialogs
+# ---- SDL3, static, with the features upstream's release builds have, plus the file dialogs
 # (system.open_file_dialog; Windows: comdlg32, Linux: the portal or zenity at runtime);
 # not with LITE_SYSTEM_SDL -------------------------------------------------------------
 if(NOT LITE_SYSTEM_SDL)
@@ -254,7 +254,7 @@ endif()
 set(CMAKE_SKIP_INSTALL_RULES OFF)
 
 #===============================================================================
-# Sources, with the dirmonitor backend chosen as meson does
+# Sources, with the dirmonitor backend for the platform
 #===============================================================================
 set(lite_sources
   src/api/api.c
@@ -388,11 +388,11 @@ if(LITE_BUILTIN_LPM)
 endif()
 
 #===============================================================================
-# Start script, generated like meson's configure_file
+# Start script (data/core/start.lua's @VARIABLES@ filled in)
 #===============================================================================
 configure_file(data/core/start.lua "${CMAKE_CURRENT_BINARY_DIR}/start.lua" @ONLY)
 
-# Inno Setup script for the Windows installer (as scripts/meson.build): it packages the
+# Inno Setup script for the Windows installer: it packages the
 # install in <source>/lite-xl; compile it with ISCC.exe (release.yml)
 if(WIN32)
   set(PROJECT_BUILD_DIR "${CMAKE_CURRENT_BINARY_DIR}")
@@ -531,7 +531,7 @@ if(LITE_SPELLCHECK)
 endif()
 
 #===============================================================================
-# lpm, the plugin manager scripts/lpm runs, as in lpm/meson.build: built into <build>/lpm (not
+# lpm, the plugin manager scripts/lpm runs: built into <build>/lpm (not
 # installed), against the system's libgit2, libzip, mbedtls, zlib and liblzma (pkg-config).
 # It loads lpm/src/lpm.lua from the source tree when it starts, so edits to it need no
 # rebuild. AUTO: skipped when a dependency is missing; not on Windows (`lite-xl lpm` is
@@ -644,7 +644,7 @@ if(LITE_INSTALL_ADDONS)
   set(_addons_dest "${lite_datadir}/addons")
   install(DIRECTORY addons/ DESTINATION "${_addons_dest}"
     PATTERN "*.c" EXCLUDE PATTERN "*.cpp" EXCLUDE PATTERN "*.h" EXCLUDE
-    PATTERN "meson.build" EXCLUDE PATTERN "screenshots" EXCLUDE
+    PATTERN "screenshots" EXCLUDE
     PATTERN "make_icons.py" EXCLUDE PATTERN "generate-fonts.py" EXCLUDE)
   install(FILES manifest.json DESTINATION "${_addons_dest}")
   install(TARGETS libterminal
