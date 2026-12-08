@@ -957,6 +957,10 @@ local MAC_KEYS = {
   up = "↑", down = "↓", left = "←", right = "→", pageup = "⇞", pagedown = "⇟", home = "↖", ["end"] = "↘",
 }
 
+-- the keymap's names for the modifiers, as the menu has them (macOS's keymap says
+-- "option", e.g. option+up for Move Lines Up)
+local MAC_MOD_NAMES = { cmd = "cmd", ctrl = "ctrl", alt = "alt", option = "alt", shift = "shift" }
+
 ---A key binding ("shift+cmd+p") as macOS shows shortcuts (⇧⌘P).
 local function mac_shortcut(b)
   local parts = {}
@@ -964,7 +968,7 @@ local function mac_shortcut(b)
   local key = table.remove(parts)
   if not key then return b end
   local held = {}
-  for _, part in ipairs(parts) do held[part] = true end
+  for _, part in ipairs(parts) do held[MAC_MOD_NAMES[part] or part] = true end
   local out = {}
   for _, mod in ipairs(MAC_MODS) do
     if held[mod[1]] then table.insert(out, mod[2]) end
@@ -981,7 +985,13 @@ local function key_chord(b)
   local key = table.remove(parts)
   if not key then return nil end
   local chord = { key = key }
-  for _, part in ipairs(parts) do chord[part] = true end
+  for _, part in ipairs(parts) do
+    -- a modifier the menu can't show (altgr): no key equivalent, or the key alone
+    -- would be one (a bare ↑ that every Up press matches)
+    local mod = MAC_MOD_NAMES[part]
+    if not mod then return nil end
+    chord[mod] = true
+  end
   return chord
 end
 
