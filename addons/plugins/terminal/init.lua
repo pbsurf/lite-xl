@@ -660,15 +660,13 @@ function TerminalView:spawn()
     while weak_table.self and weak_table.self.terminal do
       local shifts = weak_table.self:shift_selection_update()
       core.redraw = shifts or core.redraw
-      -- while output keeps coming, read it a frame at a time; else sleep until
-      -- there's more (none once the shell has exited)
+      -- read again as soon as there's more (none once the shell has exited), not a
+      -- frame later: a pty holds little (about 1 KB on macOS), and a program with
+      -- more to write waits until it's read. The redraws are still once a frame
+      -- (core.run draws for background sources when the next frame is due).
       local source = weak_table.self.terminal:watch_source()
       if not source then break end
-      if shifts then
-        coroutine.yield(1 / config.fps)
-      else
-        core.wait_for(core.watch_readable(source))
-      end
+      core.wait_for(core.watch_readable(source))
     end
   end)
 end

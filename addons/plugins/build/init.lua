@@ -934,12 +934,9 @@ function BuildView:run(cmd, on_done)
       -- Windows only once it has ended, which it does on exiting, after output
       -- the pseudoconsole still had
       if not source or (not read and PLATFORM ~= "Windows" and terminal:exited()) then break end
-      if read then
-        coroutine.yield(1 / config.fps)
-      else
-        -- woken by output; and now and then, to notice an exit without any
-        core.wait_for(core.watch_readable(source), 1)
-      end
+      -- woken by output, read as soon as there's more (as the terminal's; redrawn once
+      -- a frame); and now and then, to notice an exit without any
+      core.wait_for(core.watch_readable(source), 1)
     end
     while terminal:exited() == false do coroutine.yield(0.01) end
     if job.source then core.unwatch_readable(job.source) end

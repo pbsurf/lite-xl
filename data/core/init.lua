@@ -2253,14 +2253,16 @@ function core.compose_window_title(title)
 end
 
 
-function core.step()
-  -- handle events
+-- Handles the events there are. True if any was input (or a window event), which is
+-- drawn at once; background sources (a readable pipe or pty, a directory change) only
+-- wake the threads waiting for them, whose redraws wait for the next frame.
+local function handle_events()
   local did_keymap = false
+  local had_input = false
 
   -- e: touchmoved's finger id, the only event with five values
   for type, a,b,c,d,e in system.poll_event do
     if type == "readable" or type == "dirchange" then
-      -- a background source: wake the threads waiting for it, without a redraw
       core.wake(type == "readable" and "readable:" .. a or "dirchange")
     else
       if type == "textinput" and did_keymap then
@@ -2273,8 +2275,15 @@ function core.step()
         did_keymap = res or did_keymap
       end
       core.redraw = true
+      had_input = true
     end
   end
+  return had_input
+end
+
+
+function core.step()
+  handle_events()
 
   local width, height = renderer.get_size()
 
@@ -2363,6 +2372,13 @@ function core.run()
   local next_step
   local last_frame_time
   local run_threads_full = 0
+  -- after input: step at once, unless a frame was drawn less than 1/fps ago (then
+  -- when the next is due), so input arriving fast (the mouse) doesn't draw more
+  local function step_for_input()
+    local due = last_frame_time and last_frame_time + 1 / config.fps
+    if due and system.get_time() < due then return due end
+    return nil
+  end
   while true do
     core.frame_start = system.get_time()
     local time_to_wake, threads_done = run_threads()
@@ -2388,6 +2404,12 @@ function core.run()
     end
 
     if not did_redraw then
+      -- a redraw a thread asked for (output read since the last frame): when the next
+      -- frame is due, even if no event comes before then
+      if core.redraw and last_frame_time then
+        local due = last_frame_time + 1 / config.fps - system.get_time()
+        time_to_wake = math.min(time_to_wake, math.max(0, due))
+      end
       if system.window_has_focus() or not did_step or run_threads_full < 2 then
         local now = system.get_time()
         if not next_step then -- compute the time until the next blink
@@ -2397,8 +2419,10 @@ function core.run()
           local cursor_time_to_wake = dt + 1 / config.fps
           next_step = now + cursor_time_to_wake
         end
-        if system.wait_event(math.min(next_step - now, time_to_wake)) then
-          next_step = nil -- if we've recevied an event, perform a step
+        -- input is handled, and drawn, at once; background events only wake threads,
+        -- so output that keeps coming is drawn at most config.fps times a second
+        if system.wait_event(math.min(next_step - now, time_to_wake)) and handle_events() then
+          next_step = step_for_input()
         end
       else
         -- Not in focus: no cursor blink, so only step on events (threads that
@@ -2411,16 +2435,19 @@ function core.run()
         else
           got_event = system.wait_event()
         end
-        -- perform a step when we're not in focus if we get an event
-        if got_event then next_step = nil else next_step = math.huge end
+        -- perform a step when we're not in focus if we get input
+        if not got_event then
+          next_step = math.huge
+        elseif handle_events() then
+          next_step = step_for_input()
+        else
+          next_step = next_step or math.huge
+        end
       end
-    else -- if we redrew, then make sure we only draw at most FPS/sec
+    else -- if we redrew, the next step is when the next frame is due (at most FPS/sec);
+      -- until then the loop waits above, still running threads woken by events
       run_threads_full = 0
-      local now = system.get_time()
-      local elapsed = now - core.frame_start
-      local next_frame = math.max(0, 1 / config.fps - elapsed)
-      next_step = next_step or (now + next_frame)
-      system.sleep(math.min(next_frame, time_to_wake))
+      next_step = last_frame_time + 1 / config.fps
     end
   end
 end
