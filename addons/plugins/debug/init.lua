@@ -699,15 +699,6 @@ if menu_found then
     table.insert(items, { text = "Add Watch", command = "debug:add-watch-at-cursor" })
     return items
   end)
-
-  -- and in the gutter's, running to the line right-clicked
-  menu:register(function(x, y)
-    return menu.in_gutter(x, y) and debug.is_active() and debug.session.state == "stopped"
-      and core.active_view:is(DocView) and supports_breakpoints(core.active_view.doc)
-  end, {
-    menu.DIVIDER,
-    { text = "Run to Here", command = "debug:run-to-cursor" },
-  }, menu.GUTTER)
 end
 
 
@@ -762,15 +753,22 @@ function debug.breakpoint_menu_items(file, line)
   }
 end
 
--- the breakpoint column's own menu, in place of the editor's
+-- first in the gutter's menu (anywhere in the gutter): the line's breakpoint,
+-- and while stopped, running to the line (a right-click there puts the caret
+-- at its start)
 if menu_found then
-  menu:register(function()
-    local dv = core.active_view
-    return dv:is(DocView) and dv.debug_hovered_line ~= nil
+  menu:register(function(x, y)
+    return menu.in_gutter(x, y) and menu.gutter_line ~= nil
+      and core.active_view:is(DocView) and supports_breakpoints(core.active_view.doc)
   end, function()
-    local dv = core.active_view
-    return debug.breakpoint_menu_items(dv.doc.abs_filename, dv.debug_hovered_line)
-  end, true)
+    local items = debug.breakpoint_menu_items(core.active_view.doc.abs_filename, menu.gutter_line)
+    if debug.is_active() and debug.session.state == "stopped" then
+      table.insert(items, menu.DIVIDER)
+      table.insert(items, { text = "Run to Here", command = "debug:run-to-cursor" })
+    end
+    table.insert(items, menu.DIVIDER)
+    return items
+  end, menu.GUTTER, -1)
 end
 
 

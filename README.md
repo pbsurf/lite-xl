@@ -79,6 +79,9 @@ upstream's `release/v2.1.x`. Additions to the editor:
 * **Tooltips** behave alike and as usual elsewhere (`core.tooltip`): shown after
   `config.tooltip_delay`, kept while the pointer stays on their target, and shown
   at once when moving from one to another.
+* **One gutter menu:** a right-click anywhere in the gutter (line numbers, the
+  debugger's breakpoint column, ...) gives one menu for that line, add-ons' items
+  first (breakpoint, bookmark, git), then Copy Reference.
 * **Popups** (context menus, tooltips, autocomplete, ...) share theme colors
   (`style.popup_background`, `style.popup_border`) and can cast a soft shadow
   (`style.popup_shadow`).

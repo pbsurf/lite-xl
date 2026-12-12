@@ -28,6 +28,7 @@ local DIVIDER = {}
 ---@field predicate core.command.predicate
 ---@field items core.contextmenu.item[]
 ---@field exclusive boolean|nil When its predicate holds, only the exclusive sets show.
+---@field order number Where the set goes among the others (lowest first; in the order registered among equals).
 
 ---A context menu.
 ---@class core.contextmenu : core.object
@@ -105,14 +106,22 @@ end
 ---A number is its priority (`true` is 1): of the exclusive sets that apply, only
 ---those of the highest show, so a part within another (a column of the gutter)
 ---can have its own menu in place of the whole's.
+---`order` places the set among the others that show: lowest first, those of the
+---same order (by default 0) in the order registered. Dividers are tidied up as
+---shown (none first or last, nor two in a row), so a set can start with one.
 ---@param predicate core.command.predicate
 ---@param items core.contextmenu.item[] | fun(x: number, y: number): core.contextmenu.item[]?
 ---@param exclusive? boolean | number
-function ContextMenu:register(predicate, items, exclusive)
+---@param order? number
+function ContextMenu:register(predicate, items, exclusive, order)
   predicate = command.generate_predicate(predicate)
   if type(items) ~= "function" then update_items_size(items, true) end
   if exclusive == true then exclusive = 1 end
-  table.insert(self.itemset, { predicate = predicate, items = items, exclusive = exclusive or nil })
+  order = order or 0
+  local pos = #self.itemset + 1
+  while pos > 1 and self.itemset[pos - 1].order > order do pos = pos - 1 end
+  table.insert(self.itemset, pos,
+    { predicate = predicate, items = items, exclusive = exclusive or nil, order = order })
 end
 
 ---Shows the context menu.
@@ -140,7 +149,10 @@ function ContextMenu:show(x, y)
       items_list.width = math.max(items_list.width, set.width)
       items_list.height = items_list.height
       for _, subitems in ipairs(set) do
-        if type(subitems.command) ~= "string" or command.is_valid(subitems.command) then
+        -- no divider first, nor after another
+        if subitems == DIVIDER and (#items_list == 0 or items_list[#items_list] == DIVIDER) then
+          -- skipped
+        elseif type(subitems.command) ~= "string" or command.is_valid(subitems.command) then
           if type(subitems.command) == "string" then
             subitems.disabled = not command.is_enabled(subitems.command)
           end
@@ -150,6 +162,12 @@ function ContextMenu:show(x, y)
         end
       end
     end
+  end
+  -- nor last
+  if items_list[#items_list] == DIVIDER then
+    local _, lh = get_item_size(DIVIDER)
+    items_list.height = items_list.height - lh
+    table.remove(items_list)
   end
 
   if #items_list > 0 then

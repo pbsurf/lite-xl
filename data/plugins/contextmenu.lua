@@ -58,7 +58,9 @@ local function set_caret_at(x, y)
   local dv = core.active_view
   if not dv:extends(DocView) or dv:scrollbar_hovering() then return end
   local line, col = dv:resolve_screen_position(x, y)
+  menu.gutter_line = nil
   if in_gutter(x, y) then
+    menu.gutter_line = line
     if not in_selected_lines(dv.doc, line) then dv.doc:set_selection(line, 1) end
   elseif not in_selection(dv.doc, line, col) then
     dv.doc:set_selection(line, col)
@@ -124,16 +126,23 @@ menu:register("core.docview", cmds)
 
 ---The gutter's menu, in place of the editor's, is the exclusive sets with this
 ---priority whose predicate is `menu.in_gutter` (and which may check more):
----add-ons add their own items for a line there. Columns of the gutter with
----menus of their own (priority 1, as `exclusive == true`) replace it.
+---add-ons add their own items for a line there, `menu.gutter_line`, the line
+---right-clicked (any column of the gutter: one menu for all of it). Its sets of
+---order 1 and up come after Copy Reference, which is last of those below.
 menu.GUTTER = 0
 menu.in_gutter = in_gutter
 
+---The line of a doc view's gutter last right-clicked; nil after a right-click
+---elsewhere.
+---@type integer?
+menu.gutter_line = nil
+
 -- the line right-clicked (the caret's, set_caret_at), or the selected lines
 menu:register(in_gutter, {
+  menu.DIVIDER,
   { text = "Copy Reference", command = "doc:copy-reference" },
   { text = "Copy Absolute Reference", command = "doc:copy-absolute-reference" },
-}, menu.GUTTER)
+}, menu.GUTTER, 1)
 
 
 return menu

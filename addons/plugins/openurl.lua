@@ -524,8 +524,7 @@ if menu_found then
     local link = link_at_point(dv, x, y)
     return link and openurl.menu_items(link,
       dv.doc.abs_filename and common.dirname(dv.doc.abs_filename))
-  end)
-  table.insert(menu.itemset, 1, table.remove(menu.itemset))
+  end, nil, -1)
   -- with its divider, only while there's a selection
   menu:register(has_selection, {
     menu.DIVIDER,

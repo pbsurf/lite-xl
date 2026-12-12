@@ -377,8 +377,7 @@ if menu_found then
     end })
     table.insert(items, ContextMenu.DIVIDER)
     return items
-  end)
-  table.insert(menu.itemset, 1, table.remove(menu.itemset))
+  end, nil, -2)
 end
 
 return spellcheck
