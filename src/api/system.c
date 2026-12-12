@@ -14,6 +14,7 @@
   #include <direct.h>
   #include <windows.h>
   #include <fileapi.h>
+  #include <shellapi.h>
   #include "../utfconv.h"
 
   // Windows does not define the S_ISREG and S_ISDIR macros in stat.h, so we do.
@@ -795,6 +796,42 @@ static int f_rmdir(lua_State *L) {
   }
   return 1;
 }
+
+
+#ifdef _WIN32
+// system.trash(path): moves the file or directory to the Recycle Bin, without
+// asking; where there is none (e.g. a network drive), Windows asks before
+// deleting it for good. Returns true, or false and an error.
+static int f_trash(lua_State *L) {
+  const char *path = luaL_checkstring(L, 1);
+  LPWSTR wpath = utfconv_utf8towc(path);
+  if (wpath == NULL) {
+    lua_pushboolean(L, 0);
+    lua_pushstring(L, UTFCONV_ERROR_INVALID_CONVERSION);
+    return 2;
+  }
+  // pFrom is a list of paths, ended by an empty one
+  size_t len = wcslen(wpath);
+  WCHAR *from = SDL_calloc(len + 2, sizeof(WCHAR));
+  if (from == NULL) { SDL_free(wpath); return luaL_error(L, "out of memory"); }
+  memcpy(from, wpath, len * sizeof(WCHAR));
+  SDL_free(wpath);
+  SHFILEOPSTRUCTW op = { 0 };
+  op.wFunc = FO_DELETE;
+  op.pFrom = from;
+  op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_NOERRORUI | FOF_SILENT;
+  int err = SHFileOperationW(&op);
+  SDL_free(from);
+  if (err != 0 || op.fAnyOperationsAborted) {
+    lua_pushboolean(L, 0);
+    if (err != 0) { lua_pushfstring(L, "error %d", err); }
+    else { lua_pushstring(L, "cancelled"); }
+    return 2;
+  }
+  lua_pushboolean(L, 1);
+  return 1;
+}
+#endif
 
 
 static int f_chdir(lua_State *L) {
@@ -1589,6 +1626,9 @@ static const luaL_Reg lib[] = {
   { "raise_window",        f_raise_window        },
   { "show_fatal_error",    f_show_fatal_error    },
   { "rmdir",               f_rmdir               },
+#ifdef _WIN32
+  { "trash",               f_trash               },
+#endif
   { "chdir",               f_chdir               },
   { "mkdir",               f_mkdir               },
   { "list_dir",            f_list_dir            },

@@ -720,7 +720,11 @@ menu:register(
   end,
   {
     { text = "Rename", command = "treeview:rename" },
-    { text = "Delete", command = "treeview:delete" },
+    -- with Shift held, deleting for good
+    core.can_trash()
+      and { text = "Move to Trash", command = "treeview:trash-now",
+            shift = { text = "Delete Permanently", command = "treeview:delete" } }
+      or { text = "Delete", command = "treeview:delete" },
   }
 )
 
@@ -879,19 +883,41 @@ command.add(
 })
 
 
+-- the item's file as messages show it: relative to its project directory, with
+-- that directory's name for a secondary one
+local function shown_name(item)
+  if item.dir_name ~= core.project_dir then
+    return common.basename(item.dir_name) .. PATHSEP .. item.filename
+  end
+  return item.filename
+end
+
+if core.can_trash() then
+  command.add(
+    function()
+      local item = treeitem()
+      return item ~= nil and (core.active_view == view or menu.show_context_menu)
+        and not is_project_folder(item.abs_filename), item
+    end, {
+    -- the Delete key's: a key press is easily made by mistake
+    ["treeview:trash"] = function(item)
+      core.confirm_trash(item.abs_filename, shown_name(item))
+    end,
+    -- the context menu's, without asking: choosing it there is deliberate, and the
+    -- file can be restored from the trash
+    ["treeview:trash-now"] = function(item)
+      core.trash(item.abs_filename, shown_name(item))
+    end,
+  })
+end
+
 command.add(
   function()
     local item = treeitem()
     return item ~= nil and (core.active_view == view or menu.show_context_menu), item
   end, {
   ["treeview:delete"] = function(item)
-    local filename = item.abs_filename
-    local relfilename = item.filename
-    if item.dir_name ~= core.project_dir then
-      -- add secondary project dirs names to the file path to show
-      relfilename = common.basename(item.dir_name) .. PATHSEP .. relfilename
-    end
-    core.confirm_delete(filename, relfilename)
+    core.confirm_delete(item.abs_filename, shown_name(item))
   end,
 
   ["treeview:rename"] = function(item)
@@ -1119,7 +1145,8 @@ keymap.add {
   ["right"]       = "treeview:expand",
   ["return"]      = "treeview:open",
   ["escape"]      = "treeview:deselect",
-  ["delete"]      = "treeview:delete",
+  ["delete"]      = { "treeview:trash", "treeview:delete" },
+  ["shift+delete"] = "treeview:delete",
   ["ctrl+return"] = "treeview:new-folder",
   ["lclick"]      = "treeview:select-and-open",
   ["2lclick"]     = "treeview:select-and-open-kept",

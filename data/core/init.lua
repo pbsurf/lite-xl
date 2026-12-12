@@ -1277,10 +1277,9 @@ end
 ---closes the views of docs in it, without asking about their unsaved changes.
 ---@param abs_filename string
 ---@param name string
-function core.confirm_delete(abs_filename, name)
-  local info = system.get_file_info(abs_filename)
-  if not info then return core.error("Cannot delete \"%s\": not found", name) end
-  local is_dir = info.type == "dir"
+-- the open docs of the file abs_filename, or of the files under it, and whether
+-- any has unsaved changes
+local function docs_under(abs_filename)
   local docs, dirty = {}, false
   for _, doc in ipairs(core.docs) do
     local f = doc.abs_filename
@@ -1289,6 +1288,22 @@ function core.confirm_delete(abs_filename, name)
       dirty = dirty or doc:is_dirty()
     end
   end
+  return docs, dirty
+end
+
+local function close_doc_views(docs)
+  for _, doc in ipairs(docs) do
+    for _, view in ipairs(core.get_views_referencing_doc(doc)) do
+      core.root_view.root_node:get_node_for_view(view):remove_view(core.root_view.root_node, view)
+    end
+  end
+end
+
+function core.confirm_delete(abs_filename, name)
+  local info = system.get_file_info(abs_filename)
+  if not info then return core.error("Cannot delete \"%s\": not found", name) end
+  local is_dir = info.type == "dir"
+  local docs, dirty = docs_under(abs_filename)
   local text = is_dir
     and string.format("Delete the directory \"%s\" and everything in it?", name)
     or string.format("Delete the file \"%s\"?", name)
@@ -1303,12 +1318,86 @@ function core.confirm_delete(abs_filename, name)
     if item.text ~= "Delete" then return end
     local ok, err, path = common.rm(abs_filename, is_dir)
     if not ok then return core.error("Cannot delete \"%s\": %s", path, err) end
-    for _, doc in ipairs(docs) do
-      for _, view in ipairs(core.get_views_referencing_doc(doc)) do
-        core.root_view.root_node:get_node_for_view(view):remove_view(core.root_view.root_node, view)
+    close_doc_views(docs)
+    core.log("Deleted \"%s\"", name)
+  end)
+end
+
+-- the command (the path is appended) that moves a file to the trash; false if
+-- there's none (on Windows, system.trash does it)
+local trash_command
+
+---Whether files can be moved to the trash (`core.trash`) here.
+---@return boolean
+function core.can_trash()
+  if trash_command == nil then
+    trash_command = false
+    if PLATFORM == "Windows" then
+      trash_command = system.trash and {}
+    elseif PLATFORM == "Mac OS X" then
+      -- macOS 14 and later have trash(1); before, Finder does it
+      trash_command = system.get_file_info("/usr/bin/trash") and { "/usr/bin/trash" }
+        or { "osascript", "-e", "on run argv",
+             "-e", "tell application \"Finder\" to delete (POSIX file (item 1 of argv))",
+             "-e", "end run" }
+    else
+      -- GLib's gio (GNOME and most desktops), else trash-cli
+      for _, cmd in ipairs { { "gio", "trash" }, { "trash-put" } } do
+        for dir in (os.getenv("PATH") or ""):gmatch("[^:]+") do
+          local info = system.get_file_info(dir .. "/" .. cmd[1])
+          if info and info.type == "file" then trash_command = cmd; break end
+        end
+        if trash_command then break end
       end
     end
-    core.log("Deleted \"%s\"", name)
+  end
+  return trash_command and true or false
+end
+
+---Moves the file or directory abs_filename (shown as name) to the trash, without
+---asking, and closes its views and those of the files under it, unless they have
+---unsaved changes. Runs in a thread; check `core.can_trash()` first.
+---@param abs_filename string
+---@param name string
+function core.trash(abs_filename, name)
+  assert(core.can_trash(), "no trash here")
+  core.add_thread(function()
+    local ok, err
+    if PLATFORM == "Windows" then
+      ok, err = system.trash(abs_filename)
+    else
+      local cmd = { table.unpack(trash_command) }
+      table.insert(cmd, abs_filename)
+      local code, _, stderr = require("core.process").run(cmd)
+      ok, err = code == 0, stderr:match("^%s*(.-)%s*$")
+      if err == "" then err = "exit code " .. tostring(code) end
+    end
+    if not ok then return core.error("Cannot move \"%s\" to the trash: %s", name, err) end
+    local docs = {}
+    for _, doc in ipairs((docs_under(abs_filename))) do
+      if not doc:is_dirty() then table.insert(docs, doc) end
+    end
+    close_doc_views(docs)
+    core.log("Moved \"%s\" to the trash", name)
+  end)
+end
+
+---Asks whether to move the file or directory abs_filename (shown as name) to the
+---trash, and does (`core.trash`) if so.
+---@param abs_filename string
+---@param name string
+function core.confirm_trash(abs_filename, name)
+  local info = system.get_file_info(abs_filename)
+  if not info then return core.error("Cannot move \"%s\" to the trash: not found", name) end
+  local is_dir = info.type == "dir"
+  local text = is_dir
+    and string.format("Move the directory \"%s\" and everything in it to the trash?", name)
+    or string.format("Move the file \"%s\" to the trash?", name)
+  core.nag_view:show(is_dir and "Trash Directory" or "Trash File", text, {
+    { text = "Move to Trash", default_yes = true },
+    { text = "Cancel", default_no = true }
+  }, function(item)
+    if item.text == "Move to Trash" then core.trash(abs_filename, name) end
   end)
 end
 

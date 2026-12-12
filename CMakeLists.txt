@@ -320,6 +320,9 @@ if(NOT LITE_SYSTEM_PCRE2)
   target_compile_definitions(lite-xl PRIVATE PCRE2_STATIC)
 endif()
 target_link_libraries(lite-xl PRIVATE lite_lua ${lite_pcre2} ${lite_freetype} ${lite_sdl})
+if(WIN32)
+  target_link_libraries(lite-xl PRIVATE shell32)   # system.trash
+endif()
 target_compile_definitions(lite-xl PRIVATE
   "LITE_PROJECT_VERSION_STR=\"${LITE_VERSION_STR}\""
   $<$<BOOL:${arch_tuple}>:LITE_ARCH_TUPLE=\"${arch_tuple}\">)

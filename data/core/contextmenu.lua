@@ -21,6 +21,8 @@ local DIVIDER = {}
 ---@field disabled boolean|nil If true, the item is dimmed and can't be chosen; set on
 ---show for items whose command wouldn't act (see `command.enabled`).
 ---@field command string|fun()
+---@field shift core.contextmenu.item|nil The item while Shift is held (e.g. a
+---stronger form of the command), in its place.
 
 ---A list of items with the same predicate.
 ---@see core.command.predicate
@@ -66,9 +68,19 @@ local function check_size()
   return math.floor(style.font:get_height() * 0.7)
 end
 
+-- the item as it is now: its Shift variant while Shift is held
+local function current(item)
+  return item.shift and keymap.modkeys["shift"] and item.shift or item
+end
+
 local function get_item_size(item)
   local lw, lh
-  if item == DIVIDER then
+  if item.shift then
+    -- room for either
+    local w1, h1 = get_item_size(item.shift)
+    local w2, h2 = get_item_size({ text = item.text, info = item.info, checked = item.checked })
+    return math.max(w1, w2), math.max(h1, h2)
+  elseif item == DIVIDER then
     lw = 0
     lh = divider_width + divider_padding * SCALE * 2
   else
@@ -87,8 +99,10 @@ end
 local function update_items_size(items, update_binding)
   local width, height = 0, 0
   for _, item in ipairs(items) do
-    if update_binding and item ~= DIVIDER and item.info == nil then
-      item.info = keymap.get_binding(item.command)
+    if update_binding and item ~= DIVIDER then
+      for _, it in ipairs { item, item.shift } do
+        if it.info == nil then it.info = keymap.get_binding(it.command) end
+      end
     end
     local lw, lh = get_item_size(item)
     width = math.max(width, lw)
@@ -153,8 +167,10 @@ function ContextMenu:show(x, y)
         if subitems == DIVIDER and (#items_list == 0 or items_list[#items_list] == DIVIDER) then
           -- skipped
         elseif type(subitems.command) ~= "string" or command.is_valid(subitems.command) then
-          if type(subitems.command) == "string" then
-            subitems.disabled = not command.is_enabled(subitems.command)
+          for _, it in ipairs { subitems, subitems.shift } do
+            if type(it.command) == "string" then
+              it.disabled = not command.is_enabled(it.command)
+            end
           end
           local lw, lh = get_item_size(subitems)
           items_list.height = items_list.height + lh
@@ -290,6 +306,7 @@ end
 ---Hides the context menu and performs the command if an item is selected.
 function ContextMenu:call_selected_item()
     local selected = self:get_item_selected()
+    selected = selected and current(selected)
     self:hide()
     if selected and not selected.disabled then
       self:on_selected(selected)
@@ -326,6 +343,7 @@ function ContextMenu:on_mouse_pressed(button, px, py, clicks)
       local selected = self:get_item_selected()
       -- a click on a divider does nothing: the menu stays open
       if not selected and self:is_over_divider(px, py) then return true end
+      selected = selected and current(selected)
       if selected and not selected.disabled then
         self:on_selected(selected)
       end
@@ -376,6 +394,7 @@ function ContextMenu:draw_context_menu()
     if item == DIVIDER then
       renderer.draw_rect(x, y + divider_padding * SCALE, w, divider_width, style.divider)
     else
+      item = current(item)
       if i == self.selected and not item.disabled then
         renderer.draw_rect(x, y, w, h, style.selection)
       end

@@ -166,7 +166,9 @@ upstream's `release/v2.1.x`. Additions to the editor:
   collapses it (toggling reopens it at the width it had before the drag).
   Hovering an entry shows its path, size and age (a folder's entry count); while
   it's focused, the status bar shows the selected entry and the project's file
-  count, warning when it's over `config.max_project_files`.
+  count, warning when it's over `config.max_project_files`. Delete moves the
+  entry to the trash (after asking; the context menu's Move to Trash doesn't
+  ask), and Shift+Delete, or the menu item with Shift held, deletes it for good.
 * **Project indexing in the background:** opening a project lists its top level
   and indexes the rest in a thread, so a large or slow tree no longer stops at a
   time limit ("Filesystem is too slow"); Find File searches what's found so far.
