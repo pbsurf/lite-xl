@@ -388,7 +388,11 @@ commit wanted. Ours:
   `head->next->value`; a selection as is), in place of the language server's
   hover popups. The views are ordinary tabs: in the bottom panel at first, kept
   where they're dragged. Scriptable from
-  Lua (`require("plugins.debug").session`). With dbgeng, values come from the
+  Lua (`require("plugins.debug").session`). Python programs are debugged by
+  debugpy (installed in the project's interpreter), through the Debug Adapter
+  Protocol, which takes other adapters too (`config.plugins.debug.backend =
+  "dap"`: gdb's own, `gdb -i=dap`, or lldb-dap); started from Lua for now
+  (`require("plugins.debug").start({ program = "x.py" })`). With dbgeng, values come from the
   debugger data model (dx's), so natvis views show (the STL's containers), and
   symbols for Windows' DLLs from Microsoft's symbol server (cached in
   `%LOCALAPPDATA%\dbg\sym`; `config.plugins.debug.symbol_path` sets another).

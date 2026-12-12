@@ -44,11 +44,11 @@
     },
     {
       "id": "debug",
-      "description": "Debugger (gdb): the program in a terminal tab, breakpoints in the gutter; call stack, variables, watches, threads and breakpoints as ordinary tabs; runs the build target.",
+      "description": "Debugger (gdb; debugpy for Python, lldb-dap and others through DAP): the program in a terminal tab, breakpoints in the gutter; call stack, variables, watches, threads and breakpoints as ordinary tabs; runs the build target.",
       "version": "0.2",
       "mod_version": "3",
       "path": "addons/plugins/debug",
-      "dependencies": { "terminal": {}, "shapes": {}, "build": { "optional": true } }
+      "dependencies": { "terminal": {}, "shapes": {}, "json": {}, "build": { "optional": true } }
     },
     {
       "id": "repl",

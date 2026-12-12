@@ -25,8 +25,10 @@ local breakpoints = require "plugins.debug.breakpoints"
 ---changed: `breakpoint_status`), "output" (debugger output: `session.output_log`),
 ---"ended".
 ---
----A backend (plugins.debug.gdb) is an object made with a function receiving
----its events, ("running"|"stopped"|"exited"|"output"|"ended", data), having
+---A backend (plugins.debug.gdb, plugins.debug.dap) is an object made with a
+---function receiving its events, ("running"|"stopped"|"exited"|"output"|
+---"breakpoint"|"ended", data; "breakpoint": { file, line, actual, verified,
+---message }, one it changed), having
 ---`capabilities` and these methods, all called in a core thread:
 ---* start(launch_options) -> ok, err; run(stop_at_entry) -> ok, err;
 ---  run_to_start(file, line) (before run: where to stop first)
@@ -59,6 +61,13 @@ local last_generation = 0
 ---@field debugger_arguments? string[]
 ---@field stop_at_entry? boolean
 ---@field run_to? { [1]: string, [2]: integer } file and line to run to
+---@field backend? string "gdb", "dap" or "dbgeng" (config.plugins.debug.backend's otherwise)
+---@field adapter? string|table dap: the debug adapter, a name in plugins.debug.dap's adapters
+---  (debugpy, gdb, lldb-dap) or one (debug.dap_adapter)
+---@field configuration? table dap: launch request arguments added to the adapter's
+---  (a VS Code launch configuration's)
+---@field request? string dap: "launch" (the default) or "attach"
+---@field python? string debugpy: the interpreter running the adapter and the program
 
 ---@class debug.frame
 ---@field level integer 0 for the innermost
@@ -221,6 +230,14 @@ function Session:on_backend_event(name, data)
     self:terminate()
   elseif name == "output" then
     self:log(data.text)
+  elseif name == "breakpoint" then
+    -- one the debugger changed (verified it as code loaded, moved it)
+    local status = self.breakpoint_status[data.file]
+    if status and status[data.line] then
+      status[data.line] = { line = data.line, actual = data.actual or data.line, verified = data.verified,
+        message = data.message }
+      self:emit("breakpoints")
+    end
   elseif name == "ended" then
     self.stop, self.frames, self.frame_index, self.threads = nil, nil, nil, nil
     self.breakpoint_status = {}

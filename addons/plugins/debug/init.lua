@@ -15,10 +15,12 @@ local breakpoints = require "plugins.debug.breakpoints"
 local Session = require "plugins.debug.session"
 local Gdb = require "plugins.debug.gdb"
 local Dbgeng = require "plugins.debug.dbgeng"
+local Dap = require "plugins.debug.dap"
 local hover = require "plugins.debug.hover"
 
 ---Debugger: runs the program under gdb (on Windows, Windows' debugger engine,
----dbgeng, as cdb and WinDbg do), in a terminal tab of its own, with
+---dbgeng, as cdb and WinDbg do; Python's under debugpy, or any program under
+---a Debug Adapter Protocol adapter), in a terminal tab of its own, with
 ---breakpoints in the gutter, the line it stopped at marked, and its call stack
 ---and variables in tabs. Those are ordinary tabs: in the bottom panel at
 ---first, and kept where they're dragged, the panel's split too (the workspace
@@ -30,9 +32,19 @@ local hover = require "plugins.debug.hover"
 local debug = {}
 
 config.plugins.debug = common.merge({
-  -- "gdb", or "dbgeng" (Windows' debugger engine, for programs built with MSVC
-  -- or clang-cl, with PDBs)
+  -- "gdb", "dap" (a Debug Adapter Protocol adapter: gdb's own by default),
+  -- or "dbgeng" (Windows' debugger engine, for programs built with MSVC or
+  -- clang-cl, with PDBs). Python programs (.py) are debugged by debugpy,
+  -- through DAP, whatever this is.
   backend = PLATFORM == "Windows" and "dbgeng" or "gdb",
+  -- dap: adapters added to or overriding plugins.debug.dap's (debugpy, gdb,
+  -- lldb-dap), by name: e.g. { ["lldb-dap"] = { command = function() return
+  -- { "lldb-dap-21" } end } }
+  dap_adapters = {},
+  -- debugpy: the Python interpreter it's installed in, which runs the
+  -- program too; nil for the build add-on's (config.plugins.build.python, a
+  -- venv's...), else python3
+  python = nil,
   -- gdb's executable, and arguments before the program's
   gdb = "gdb",
   gdb_arguments = {},
@@ -49,7 +61,7 @@ config.plugins.debug = common.merge({
   new_console = false,
   -- syntax names of the files that get a breakpoint column
   breakpoint_syntaxes = {
-    "C", "C++", "Objective-C", "D", "Go", "Rust", "Fortran", "Zig", "Odin", "Nim", "Assembly",
+    "C", "C++", "Objective-C", "D", "Go", "Rust", "Fortran", "Zig", "Odin", "Nim", "Assembly", "Python",
   },
   -- stops select the innermost frame in the project, and frames outside it are
   -- folded in the call stack
@@ -297,7 +309,8 @@ function debug.get_target()
 end
 
 local function command_line(options)
-  local words = { options.program }
+  -- (debugpy's: the interpreter running it)
+  local words = options.python and { options.python, options.program } or { options.program }
   for _, a in ipairs(options.arguments or {}) do table.insert(words, a) end
   if has_build then return build.command_line(words) end
   return table.concat(words, " ")
@@ -321,11 +334,23 @@ function debug.start(options)
     return nil
   end
   local conf = config.plugins.debug
-  local backend = (options.backend or conf.backend) == "dbgeng" and Dbgeng or Gdb
-  if backend == Gdb then
+  local is_python = options.program:find("%.pyw?$") ~= nil
+  local name = options.backend or ((is_python or options.adapter) and "dap") or conf.backend
+  local backend = name == "dbgeng" and Dbgeng or name == "dap" and Dap or Gdb
+  local adapter = backend == Dap and select(2, Dap.get_adapter(options))
+  if backend == Gdb or adapter == "gdb" then
     options.debugger = options.debugger or conf.gdb
     options.debugger_arguments = options.debugger_arguments or conf.gdb_arguments
-  else
+  elseif adapter == "debugpy" then
+    local python_backend = has_build and build.get_backends("python")
+    if not options.python then
+      options.python = conf.python or (python_backend and python_backend.interpreter()) or "python3"
+    end
+    -- a venv's, as if activated
+    if python_backend and common.is_absolute_path(options.python) then
+      options.env = common.merge(python_backend.environment(options.python), options.env)
+    end
+  elseif backend == Dbgeng then
     options.engine_dir = options.engine_dir or conf.dbgeng_dir
     options.symbol_path = options.symbol_path or conf.symbol_path
     if options.new_console == nil then options.new_console = conf.new_console end
