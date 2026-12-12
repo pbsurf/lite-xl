@@ -98,7 +98,7 @@ function build.argument_string_to_table(str)
       end
     end
   end
-  if s < #str then table.insert(t, str:sub(s)) end
+  if s <= #str then table.insert(t, str:sub(s)) end
   return t
 end
 
