@@ -757,17 +757,24 @@ function DocView:draw_line_marks_and_selection(line, x, y)
 end
 
 
-function DocView:draw_line_gutter(line, x, y, width)
-  local color = style.line_number
+---The color of a line's number in the gutter: style.line_number2 for lines
+---with a caret or selection, else style.line_number. Add-ons that draw behind
+---the number may give it another.
+---@param line integer
+---@return renderer.color
+function DocView:get_line_number_color(line)
   for _, line1, _, line2 in self.doc:get_selections(true) do
     if line >= line1 and line <= line2 then
-      color = style.line_number2
-      break
+      return style.line_number2
     end
   end
+  return style.line_number
+end
+
+function DocView:draw_line_gutter(line, x, y, width)
   x = x + style.padding.x
   local lh = self:get_line_height()
-  common.draw_text(self:get_font(), color, line, "right", x, y, width, lh)
+  common.draw_text(self:get_font(), self:get_line_number_color(line), line, "right", x, y, width, lh)
   return lh
 end
 
