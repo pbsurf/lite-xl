@@ -265,6 +265,12 @@ commit wanted. Ours:
 * **unsaved_lines:** a red bar in the gutter beside lines changed since the file
   was saved (`style.unsaved_line`); lines edited or undone back to how they were
   aren't marked.
+* **bookmarks:** lines to come back to, kept per project: ctrl+f2, a ctrl+click in
+  the gutter or its context menu sets or removes one (a tag behind the line
+  number); f2 / shift+f2 go to the next / previous in the file, alt+f2 /
+  alt+shift+f2 across the project's files. They follow edits, and a file changed
+  outside the editor (a git checkout) has each go to the nearest line with its
+  text. `bookmarks:list` shows them all in a bottom panel tab.
 * **lsp** (imported from lite-xl-lsp, with our changes): code actions on ctrl+.
   (quick fixes for the diagnostics at the cursor or on its line, such as clangd's
   "Include <vector>", and refactorings of the selection); rename (alt+r) across

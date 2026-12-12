@@ -174,6 +174,13 @@
       "path": "addons/plugins/navigate.lua"
     },
     {
+      "id": "bookmarks",
+      "description": "Bookmarks: lines to come back to, marked in the gutter, kept per project and following edits (and changes outside the editor); next and previous in the file or project; a list in the bottom panel.",
+      "version": "0.1",
+      "mod_version": "3",
+      "path": "addons/plugins/bookmarks"
+    },
+    {
       "id": "nerdicons",
       "description": "File icons for TreeView and tabs from Nerd Font symbols (lite-xl-plugins 6e4aa64); tab icons no longer cover truncated titles; icon colors adjusted for contrast; a terminal icon for terminal tabs; icon badges in tabs; a hexagon H icon for headers, like the C icons (icons.ttf, made by make_icons.py); nerdicons.file_icon and nerdicons.symbol_icon (LSP symbol kinds, as VS Code's) for other plugins.",
       "version": "1.2.4",
