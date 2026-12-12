@@ -153,7 +153,8 @@ function TreeView:each_item()
     local count_lines = 0
     local ox, oy = self:get_content_offset()
     local y = oy + style.padding.y
-    local w = self.size.x
+    -- rows reach the view's right edge, scrolled sideways too
+    local w = self.size.x + self.scroll.x
     local h = self:get_item_height()
 
     for k = 1, #core.project_directories do
@@ -269,6 +270,13 @@ end
 
 function TreeView:get_scrollable_size()
   return self.count_lines and self:get_item_height() * (self.count_lines + 1) or math.huge
+end
+
+
+-- as wide as the widest row's name (of all, not just those in view, so that
+-- scrolling up and down doesn't change it), as the last draw found
+function TreeView:get_h_scrollable_size()
+  return self.content_width or 0
 end
 
 
@@ -415,7 +423,16 @@ function TreeView:draw()
   local _y, _h = self.position.y, self.size.y
 
   local tooltip_item, tooltip_y, tooltip_h
+  local content_width = 0
   for item, x,y,w,h in self:each_item() do
+    -- the name's width, measured again only when it or the font changes
+    if item.name_width_of ~= item.name or item.name_width_font ~= style.font then
+      item.name_width_of, item.name_width_font = item.name, style.font
+      item.name_width = style.font:get_width(item.name)
+    end
+    content_width = math.max(content_width, self:get_item_indent(item)
+      + self:get_item_chevron_width(item) + self.item_icon_width
+      + self.item_text_spacing + item.name_width)
     if y + h >= _y and y < _y + _h then
       self:draw_item(item,
         item == self.selected_item,
@@ -427,6 +444,7 @@ function TreeView:draw()
     end
   end
 
+  self.content_width = content_width + style.padding.x
   self:draw_scrollbar()
   if tooltip_item then
     core.root_view:defer_draw(self.draw_tooltip, self, tooltip_item, tooltip_y, tooltip_h)
