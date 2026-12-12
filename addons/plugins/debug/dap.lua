@@ -54,8 +54,8 @@ Dap.adapters = {
     command = function(opts) return { opts.python or "python3", "-m", "debugpy.adapter" } end,
     launch = function(opts, tty)
       return {
-        program = opts.program, args = list(opts.arguments), cwd = opts.cwd, env = opts.env,
-        python = opts.python and { opts.python } or nil,
+        program = opts.program, module = opts.module, args = list(opts.arguments), cwd = opts.cwd,
+        env = opts.env and next(opts.env) and opts.env or nil, python = opts.python and { opts.python } or nil,
         console = tty and "integratedTerminal" or "internalConsole",
         stopOnEntry = opts.stop_at_entry or nil,
         -- a function's return value shows as "(return) name" in its caller's locals
@@ -238,7 +238,7 @@ end
 function Dap.get_adapter(opts)
   local adapter = opts.adapter
   if type(adapter) == "table" then return adapter, adapter.id or "adapter" end
-  local name = adapter or (opts.program and opts.program:find("%.pyw?$") and "debugpy") or "gdb"
+  local name = adapter or ((opts.module or opts.program and opts.program:find("%.pyw?$")) and "debugpy") or "gdb"
   local conf = require("core.config").plugins.debug.dap_adapters or {}
   local a = conf[name] or Dap.adapters[name]
   if a and conf[name] and Dap.adapters[name] then a = common.merge(Dap.adapters[name], conf[name]) end

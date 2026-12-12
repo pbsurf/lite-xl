@@ -294,10 +294,28 @@ end
 
 local has_build, build = pcall(require, "plugins.build")
 
----What start() runs by default: the build target's binary, its arguments,
----working directory, environment and debugger commands (plugins.build).
+-- the selected build target, if its backend says how to debug it (Python's)
+local function build_target()
+  local target = has_build and build.targets and build.targets[build.state.target]
+  local backend = target and target.backend
+  if backend and backend.debug_options and (not backend.can_debug or backend.can_debug(target)) then
+    return target
+  end
+end
+
+---Whether there's something to start (without working out what: see get_target).
+function debug.has_target()
+  return build_target() ~= nil or config.target_binary ~= nil
+end
+
+---What start() runs by default (plugins.build): the build target's, as its
+---backend says (Python's: the file or module, under debugpy), else its binary,
+---with its arguments, working directory, environment and debugger commands.
+---Raises the backend's error (no interpreter...).
 ---@return debug.launch_options?
 function debug.get_target()
+  local target = build_target()
+  if target then return target.backend.debug_options(target) end
   if not config.target_binary then return nil end
   return {
     program = core.project_absolute_path(common.home_expand(config.target_binary)),
@@ -310,7 +328,8 @@ end
 
 local function command_line(options)
   -- (debugpy's: the interpreter running it)
-  local words = options.python and { options.python, options.program } or { options.program }
+  local words = options.module and { options.python, "-m", options.module }
+    or options.python and { options.python, options.program } or { options.program }
   for _, a in ipairs(options.arguments or {}) do table.insert(words, a) end
   if has_build then return build.command_line(words) end
   return table.concat(words, " ")
@@ -323,18 +342,22 @@ end
 function debug.start(options)
   if debug.is_active() then return nil end
   breakpoints.load()
-  local target = debug.get_target() or {}
-  options = common.merge(target, options or {})
-  if not options.program then
+  local ok, target = pcall(debug.get_target)
+  if not ok then
+    core.error("debug: %s", target)
+    return nil
+  end
+  options = common.merge(target or {}, options or {})
+  if not options.program and not options.module then
     core.error("debug: no program to debug (set a build target)")
     return nil
   end
-  if not system.get_file_info(options.program) then
+  if options.program and not system.get_file_info(options.program) then
     core.error("debug: %s doesn't exist (not built?)", options.program)
     return nil
   end
   local conf = config.plugins.debug
-  local is_python = options.program:find("%.pyw?$") ~= nil
+  local is_python = options.module ~= nil or options.program:find("%.pyw?$") ~= nil
   local name = options.backend or ((is_python or options.adapter) and "dap") or conf.backend
   local backend = name == "dbgeng" and Dbgeng or name == "dap" and Dap or Gdb
   local adapter = backend == Dap and select(2, Dap.get_adapter(options))
@@ -583,14 +606,15 @@ local function session_in(...)
   end
 end
 
-local function idle() return not debug.is_active() and debug.get_target() ~= nil end
+local function idle() return not debug.is_active() and debug.has_target() end
 
 command.add(idle, {
   ["debug:start"] = function() debug.start() end,
   ["debug:start-at-entry"] = function() debug.start({ stop_at_entry = true }) end,
 })
 
-command.add(function() return idle() and can_build() end, {
+-- (a target with nothing to build, a Python file, just starts)
+command.add(idle, {
   ["debug:build-and-start"] = function() debug.build_and_start() end,
 })
 

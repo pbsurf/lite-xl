@@ -25,7 +25,7 @@ local function debug() return require "plugins.debug" end
 function ProgramView:get_name()
   local session = debug().session
   if not session then return "Program" end
-  local name = session.options.program:match("[^/\\]+$") or "Program"
+  local name = session.options.module or session.options.program:match("[^/\\]+$") or "Program"
   if session.state == "ended" then
     if session.exit then
       return name .. (session.exit.signal and (": " .. session.exit.signal) or (session.exit.code ~= 0 and (": exit " .. session.exit.code) or ": exited"))
@@ -50,7 +50,7 @@ end
 function ProgramView:get_tab_tooltip_info()
   local session = debug().session
   if not session then return {} end
-  return { session.options.program, session.stop and session.stop.description or nil }
+  return { session.options.program or ("-m " .. session.options.module), session.stop and session.stop.description or nil }
 end
 
 -- restored with the workspace where it was (its output isn't)

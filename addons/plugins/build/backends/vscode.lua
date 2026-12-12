@@ -245,7 +245,8 @@ function vscode.infer()
         target.env = next(env) and env or nil
         if PYTHON[config.type] and (config.program or config.module) then
           -- substituted when run: "${file}" is the file then
-          target.python = { program = config.program, module = config.module, args = config.args, python = config.python }
+          target.python = { program = config.program, module = config.module, args = config.args, python = config.python,
+            config = config }
           target.run_problems = true
         elseif DEBUGGABLE[config.type] and config.program then
           target.binary = absolute(vscode.substitute(config.program))
@@ -296,27 +297,63 @@ end
 
 function vscode.can_run(target) return target.binary ~= nil or target.command ~= nil or target.python ~= nil end
 
--- a Python configuration's command: its program (or -m module) and args (or
--- the arguments given), run by its "python" or the project's interpreter
-local function python_command(target, arguments)
+-- what a Python configuration runs, for running and debugging it: its
+-- program (absolute) or module, its args (or the arguments given), its
+-- "python" or the project's interpreter, in its cwd with its env
+local function python_launch(target, arguments)
   local backend = build.get_backends("python")
-  backend.reset_parser()
   local p = target.python
   local args = arguments or vscode.substitute(p.args or {})
   if type(args) == "string" then args = build.argument_string_to_table(args) or {} end
   local interpreter = p.python and vscode.substitute(p.python) or backend.interpreter()
   if not interpreter then error("no Python interpreter found", 0) end
-  local cmd = { interpreter }
+  local launch = { interpreter = interpreter, args = {}, cwd = target.wd,
+    env = common.merge(backend.environment(interpreter), target.env) }
+  for _, arg in ipairs(args) do table.insert(launch.args, tostring(arg)) end
   if p.module then
-    table.insert(cmd, "-m")
-    table.insert(cmd, vscode.substitute(p.module))
+    launch.module = vscode.substitute(p.module)
   else
-    table.insert(cmd, absolute(vscode.substitute(p.program)))
+    launch.file = absolute(vscode.substitute(p.program))
   end
-  for _, arg in ipairs(args) do table.insert(cmd, tostring(arg)) end
-  cmd.cwd = target.wd
-  cmd.env = common.merge(backend.environment(interpreter), target.env)
+  return launch
+end
+
+local function python_command(target, arguments)
+  build.get_backends("python").reset_parser()
+  local l = python_launch(target, arguments)
+  local cmd = l.module and { l.interpreter, "-m", l.module } or { l.interpreter, l.file }
+  for _, arg in ipairs(l.args) do table.insert(cmd, arg) end
+  cmd.cwd, cmd.env = l.cwd, l.env
   return cmd
+end
+
+-- a launch configuration's fields that aren't passed on to debugpy as they
+-- are: VS Code's own, the platform overrides, and those debug_options sets
+local NOT_FOR_DEBUGPY = {
+  name = true, type = true, request = true, preLaunchTask = true, postDebugTask = true, presentation = true,
+  linux = true, osx = true, windows = true, program = true, module = true, args = true, cwd = true,
+  env = true, environment = true, python = true, console = true,
+}
+
+---Whether the debug add-on can debug a target: Python configurations (under
+---debugpy; the native ones by their binary, as config.target_binary).
+function vscode.can_debug(target) return target.python ~= nil end
+
+---What the debug add-on runs for a Python configuration: what Run runs,
+---under debugpy, with the configuration's other fields (justMyCode,
+---stopOnEntry...) passed on.
+function vscode.debug_options(target)
+  local l = python_launch(target)
+  local configuration = {}
+  for k, v in pairs(target.python.config or {}) do
+    -- (an empty table would go as [], whatever it was)
+    if not NOT_FOR_DEBUGPY[k] and not (type(v) == "table" and next(v) == nil) then
+      configuration[k] = vscode.substitute(v)
+    end
+  end
+  return { adapter = "debugpy", python = l.interpreter, program = l.file, module = l.module,
+    arguments = l.args, cwd = l.cwd or core.root_project().path, env = l.env,
+    configuration = next(configuration) and configuration or nil }
 end
 
 -- Python configurations' tracebacks are found as the python backend finds them

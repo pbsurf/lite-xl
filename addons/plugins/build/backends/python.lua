@@ -156,46 +156,65 @@ end
 function python.can_run(target) return target.check == nil end
 function python.can_build(target) return target.check ~= nil end
 
----The command running `args` (after the interpreter) in the project's
----directory, in the interpreter's environment.
----@param args string[]
----@param env? table<string, string> more variables
-function python.command(args, env)
+---What a target runs, for running and debugging it: the interpreter, the
+---file (absolute; saved first, so it runs as it is in the editor) or module,
+---the arguments (those given, else those last used), the directory (the
+---project's) and the environment (the interpreter's, with src/ on PYTHONPATH
+---for a package there).
+---@param arguments? string|string[]
+---@return { interpreter: string, file?: string, module?: string, args: string[], cwd: string, env: table<string, string> }
+function python.launch(target, arguments)
   local interpreter = python.interpreter()
   if not interpreter then error("no Python interpreter found (VIRTUAL_ENV, .venv, python3 on PATH)", 0) end
-  local cmd = { interpreter, table.unpack(args) }
-  cmd.env = common.merge(python.environment(interpreter), env)
-  return cmd
-end
-
-function python.run(target, arguments)
-  python.reset_parser()
-  local root = core.root_project().path
-  local key = python.arguments_key(target)
+  -- (a module's are the target's: build.arguments_key's)
+  local key = build.arguments_key(target)
   local text = arguments
   if text == nil and key then text = build.previous_arguments(key) end
-  local args = type(text) == "table" and text or build.argument_string_to_table(text) or {}
-  local cmd
+  local launch = {
+    interpreter = interpreter, cwd = core.root_project().path, env = python.environment(interpreter),
+    args = type(text) == "table" and text or build.argument_string_to_table(text) or {},
+  }
   if target.file then
     local file = current_file()
     if not file then error("no Python file to run", 0) end
     last_file = file
-    -- run as it is in the editor
     for _, doc in ipairs(core.docs) do
       if doc.abs_filename == file and doc:is_dirty() then doc:save() end
     end
-    local shown = common.path_belongs_to(file, root) and common.relative_path(root, file) or file
-    cmd = python.command({ shown, table.unpack(args) })
+    launch.file = file
   else
-    local env = nil
+    launch.module = target.module
     if target.src then
       local path = os.getenv("PYTHONPATH")
-      env = { PYTHONPATH = target.src .. (path and path ~= "" and PATH_SEP .. path or "") }
+      launch.env.PYTHONPATH = target.src .. (path and path ~= "" and PATH_SEP .. path or "")
     end
-    cmd = python.command({ "-m", target.module, table.unpack(args) }, env)
   end
-  cmd.cwd = root
+  return launch
+end
+
+function python.run(target, arguments)
+  python.reset_parser()
+  local l = python.launch(target, arguments)
+  local cmd
+  if l.file then
+    local shown = common.path_belongs_to(l.file, l.cwd) and common.relative_path(l.cwd, l.file) or l.file
+    cmd = { l.interpreter, shown, table.unpack(l.args) }
+  else
+    cmd = { l.interpreter, "-m", l.module, table.unpack(l.args) }
+  end
+  cmd.env, cmd.cwd = l.env, l.cwd
   return cmd
+end
+
+---Whether the debug add-on can debug a target: the file and module ones, under debugpy.
+function python.can_debug(target) return target.check == nil end
+
+---What the debug add-on runs for a target (its launch options): what Run
+---runs, under debugpy.
+function python.debug_options(target)
+  local l = python.launch(target)
+  return { adapter = "debugpy", python = l.interpreter, program = l.file, module = l.module,
+    arguments = l.args, cwd = l.cwd, env = l.env }
 end
 
 function python.build(target, callback)

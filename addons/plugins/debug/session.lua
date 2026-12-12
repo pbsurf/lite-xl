@@ -50,7 +50,7 @@ local Session = Object:extend()
 local last_generation = 0
 
 ---@class debug.launch_options
----@field program string absolute
+---@field program? string absolute (absent with module)
 ---@field arguments? string[]
 ---@field cwd? string
 ---@field env? table<string, string>
@@ -68,6 +68,7 @@ local last_generation = 0
 ---  (a VS Code launch configuration's)
 ---@field request? string dap: "launch" (the default) or "attach"
 ---@field python? string debugpy: the interpreter running the adapter and the program
+---@field module? string debugpy: a module run as `python -m`, in place of a program
 
 ---@class debug.frame
 ---@field level integer 0 for the innermost
