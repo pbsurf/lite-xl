@@ -35,7 +35,8 @@ taskbar, or pin it from the Start menu) and its windows join the pin.
   -Arguments ARGS   Arguments for lite-xl, e.g. "--userdir C:\lite-xl\terminal"
                     (an instance with its own user dir keeps its own session).
   -Icon FILE[,N]    The icon: an .ico file, or the Nth icon in an .exe or .dll
-                    (default: lite-xl.exe's own).
+                    (default: lite-xl.exe's own). For terminals:
+                    resources\icons\terminal-window.ico.
   -Target EXE       The program (default: ..\build\lite-xl.exe from this script).
   -WorkingDirectory DIR   The directory lite-xl starts in.
   -Description TEXT The shortcut's tooltip.
@@ -45,9 +46,12 @@ Only windows started through the shortcut (or its pin) get the id: running
 lite-xl.exe directly, or a project opened in a new window, uses the default
 group. After changing a pinned shortcut's icon, unpin and pin it again.
 
-Example:
-  make-shortcut -Shortcut "Lite XL Terminal" -Id LiteXL.Terminal ^
-    -Arguments "--userdir C:\Temp\lite-xl\user-terminal" -Icon C:\icons\term.ico
+Example, from the repository root: a shortcut for terminals, with its own user
+dir and resources\icons\terminal-window.ico; a project folder after the user
+dir opens it (\"...\" quotes a path with spaces):
+  scripts\make-shortcut -Shortcut "Lite XL Terminal" -Id LiteXL.Terminal ^
+    -Arguments "--userdir C:\Temp\lite-xl\user-terminal \"C:\my project\"" ^
+    -Icon resources\icons\terminal-window.ico
 '@
 }
 
