@@ -255,8 +255,13 @@ local function detect_profiles()
       add("PowerShell", "powershell.exe", { "-NoLogo" })
     end
     -- (wsl.exe exists even with no distribution installed: then it says so and exits);
-    -- it starts in its working directory (PWD) under /mnt, as the others do in it
-    add("WSL", "wsl.exe")
+    -- it starts in its working directory (PWD) under /mnt, as the others do in it.
+    -- The Store's WSL first: System32's wsl.exe (on PATH) starts it through its
+    -- package's stub, two processes more for each terminal.
+    local program_files = os.getenv("ProgramW6432") or os.getenv("ProgramFiles")
+    if not (program_files and add("WSL", program_files .. "\\WSL\\wsl.exe")) then
+      add("WSL", "wsl.exe")
+    end
   else
     -- just the user's shell ($SHELL, else sh): /etc/shells lists ones nobody picks
     -- (sh, dash, rbash, tmux), so other shells are profiles one adds
