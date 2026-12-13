@@ -30,9 +30,10 @@ local shapes = require "libraries.shapes"
 ---`text` (else the command's name, prettified, without its prefix); a row
 ---running a function, { text = ..., action = function() ... end }; a submenu,
 ---{ text = ..., rows = { ... } }, where `rows` can be a function returning them
----(called each time the menu opens, e.g. for a list that changes); or "-" for
+---(called each time the menu opens, e.g. for a list that changes), and with
+---`collapse` a submenu of one row shows as that row, titled `text`; or "-" for
 ---a divider.
----@alias plugins.menubar.row string | { command: string|string[], text?: string } | { text: string, action: function } | { text: string, rows: plugins.menubar.row[] | fun(): plugins.menubar.row[] }
+---@alias plugins.menubar.row string | { command: string|string[], text?: string } | { text: string, action: function } | { text: string, rows: plugins.menubar.row[] | fun(): plugins.menubar.row[], collapse?: boolean }
 
 ---@class plugins.menubar.menu
 ---@field title string
@@ -52,6 +53,7 @@ config.plugins.menubar = common.merge({
     { title = "File", rows = {
       { command = "core:new-doc", text = "New File" },
       { command = "core:new-named-doc", text = "New Named File..." },
+      { text = "New Terminal", collapse = true, rows = function() return menubar.terminal_rows() end },
       { command = "core:open-file-picker", text = "Open File..." },
       { text = "Open Recent", rows = function() return menubar.recent_rows() end },
       { command = "core:reopen-closed-tab", text = "Reopen Closed Tab" },
@@ -463,7 +465,10 @@ local function build_rows(specs)
       end
     elseif type(spec) == "table" and spec.rows then
       local sub = build_rows(type(spec.rows) == "function" and spec.rows() or spec.rows)
-      if sub then
+      if sub and spec.collapse and #sub == 1 and not sub[1].rows then
+        sub[1].text = spec.text
+        table.insert(rows, sub[1])
+      elseif sub then
         -- info reserves room for the arrow
         table.insert(rows, { text = spec.text, rows = sub, info = "  ", command = function() end })
       end
@@ -491,6 +496,29 @@ end
 
 -- Of each list, the rows File > Open Recent shows at most
 local MAX_RECENT_SHOWN = 15
+
+---Rows for File > New Terminal: one per terminal profile, a new terminal tab with
+---it in the split with the focus (the default one is terminal:open-tab, showing
+---its key); just terminal:open-tab with one profile or none (the menu shows it
+---as New Terminal itself); none without the terminal plugin.
+---@return plugins.menubar.row[]
+function menubar.terminal_rows()
+  local terminal = package.loaded["plugins.terminal"]
+  if not (terminal and terminal.open_tab) then return {} end
+  local profiles = config.plugins.terminal.profiles or {}
+  if #profiles <= 1 then return { "terminal:open-tab" } end
+  local default, rows = terminal.default_profile(), {}
+  for _, profile in ipairs(profiles) do
+    if profile == default then
+      table.insert(rows, { command = "terminal:open-tab", text = profile.name })
+    else
+      table.insert(rows, { text = profile.name, action = function()
+        terminal.open_tab({ profile = profile.name })
+      end })
+    end
+  end
+  return rows
+end
 
 ---Rows for File > Open Recent: the recent files that exist and aren't open (the
 ---one closed last first), then the recent projects (names, with their directory

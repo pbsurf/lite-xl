@@ -94,7 +94,7 @@ end
 -- an empty panel leaf lists what opens in it, not the editor's shortcuts
 -- (lines of commands without a key binding, from plugins not loaded, left out)
 local empty_lines = {
-  { fmt = "%s for a terminal", cmd = "terminal:swap-focus" },
+  { fmt = "%s for a terminal", cmd = "terminal:open-tab" },
   { fmt = "%s to build", cmd = "build:build" },
   { fmt = "%s to search the project", cmd = "project-search:find" },
   { fmt = "%s to debug", cmd = "debug:start-or-continue" },

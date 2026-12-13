@@ -30,7 +30,7 @@ local default_config = {
   -- too, but the terminal's own (copy, paste, scrolling...), ctrl+shift+<letter> and
   -- tab with ctrl (no terminal has them) and those in editor_keys
   all_keys = false,
-  -- with all_keys, the editor's still: to get out of the terminal
+  -- with all_keys, the editor's still: to open another terminal
   editor_keys = { "alt+t", "shift+alt+t" },
   -- the default shell to boot up in
   shell = default_shell,
@@ -39,9 +39,10 @@ local default_config = {
   -- named shells to open terminals with ({ name = "WSL", shell = ..., arguments = ... }):
   -- each overrides any of the options here for its terminals (environment is merged
   -- into the one here); nil: the shells found installed (cmd, PowerShell, WSL on
-  -- Windows; /etc/shells elsewhere)
+  -- Windows; the user's shell, $SHELL, elsewhere)
   profiles = nil,
-  -- the name of the profile terminals open with; nil: shell and arguments above
+  -- the name of the profile terminals open with (alt+t); nil: the one running the
+  -- shell above, if any, else that shell and the arguments above
   profile = nil,
   -- the environmental variable to set on shell instantiation; false unsets one
   environment = {
@@ -179,7 +180,7 @@ default_config.config_spec = set_config_default_values {
   },
   {
     label = "All Keys to the Terminal",
-    description = "Send the program every key a terminal can, the editor's shortcuts too (alt+t still leaves the terminal; ctrl+shift+<key> are still the editor's).",
+    description = "Send the program every key a terminal can, the editor's shortcuts too (alt+t and shift+alt+t still open terminals; ctrl+tab and ctrl+shift+<key> are still the editor's).",
     path = "all_keys", type = "TOGGLE", default = false,
   },
   {
@@ -204,7 +205,7 @@ default_config.config_spec = set_config_default_values {
   },
   {
     label = "Profile",
-    description = "The name of the profile (see `profiles`) new terminals use; empty for the shell above.",
+    description = "The name of the profile (see `profiles`) new terminals use (alt+t); empty for the one running the shell above, else that shell.",
     path = "profile", type = "STRING"
   },
   {
@@ -257,16 +258,9 @@ local function detect_profiles()
     -- it starts in its working directory (PWD) under /mnt, as the others do in it
     add("WSL", "wsl.exe")
   else
-    -- the login shells, one per name (/etc/shells often has both /bin/x and /usr/bin/x)
-    local seen = {}
-    local f = io.open("/etc/shells")
-    if f then
-      for line in f:lines() do
-        local name = line:match("^%s*/%S-([^/%s]+)%s*$")
-        if name and not seen[name] and add(name, line:match("%S+")) then seen[name] = true end
-      end
-      f:close()
-    end
+    -- just the user's shell ($SHELL, else sh): /etc/shells lists ones nobody picks
+    -- (sh, dash, rbash, tmux), so other shells are profiles one adds
+    add(default_shell:match("[^/]*$"), default_shell)
   end
   return profiles
 end
@@ -276,6 +270,28 @@ if config.plugins.terminal.profiles == nil then config.plugins.terminal.profiles
 local function find_profile(name)
   for _, profile in ipairs(config.plugins.terminal.profiles or {}) do
     if profile.name == name then return profile end
+  end
+end
+
+-- whether two paths of programs are the same file's (by name: case and slashes
+-- don't count on Windows)
+local function same_program(a, b)
+  if PLATFORM == "Windows" then
+    a, b = a:lower():gsub("/", "\\"), b:lower():gsub("/", "\\")
+  end
+  return a == b
+end
+
+---The profile terminals open with when none is given (alt+t): the one named by
+---`profile`, else the one running `shell` (the default shell: cmd on Windows,
+---$SHELL elsewhere), if a profile does; nil: `shell` and `arguments` as they are.
+---@return table?
+local function default_profile()
+  local c = config.plugins.terminal
+  if c.profile and c.profile ~= "" then return find_profile(c.profile) end
+  local shell = find_program(c.shell) or c.shell
+  for _, profile in ipairs(c.profiles or {}) do
+    if same_program(profile.shell, shell) then return profile end
   end
 end
 
@@ -418,7 +434,7 @@ function TerminalView:get_workspace_state()
     return { profile = self.options.profile, cwd = cwd, name = self.custom_name }
   end
 end
--- the panel's terminal isn't: the next alt+t makes one
+-- the panel's terminal isn't: terminal:swap-focus makes another
 function TerminalView:is_transient()
   return core.terminal_view == self and panel.contains(self) or TerminalView.super.is_transient(self)
 end
@@ -547,14 +563,15 @@ function TerminalView:open_link(link)
 end
 
 ---Options are config.plugins.terminal, overridden by the profile (options.profile,
----else the configured one; none if options.shell is given, as for the build
----plugin's "DUMMY" view), overridden by options; environment is merged at each
----step.
+---else, or if there's no such profile, the default one; none if options.shell is
+---given, as for the build plugin's "DUMMY" view), overridden by options;
+---environment is merged at each step.
 function TerminalView:new(options)
   TerminalView.super.new(self)
   options = options or {}
   local base = config.plugins.terminal
-  local profile = not options.shell and find_profile(options.profile or base.profile) or {}
+  local profile = not options.shell
+    and (options.profile and find_profile(options.profile) or default_profile()) or {}
   local environment = common.merge(common.merge(base.environment, profile.environment), options.environment)
   options = common.merge(common.merge(base, profile), options)
   options.environment = environment
@@ -1476,18 +1493,21 @@ end, {
 command.hidden["terminal:open-link-at-mouse"] = true
 
 -- The panel's terminal (core.terminal_view): a tab in the bottom panel
--- (core.panel), shown and hidden by alt+t and shift+alt+t, its shell running on
--- while it's hidden; made when first shown.
+-- (core.panel) that terminal:swap-focus, terminal:focus and terminal:execute go
+-- to; made when first shown.
 local function show_panel_terminal()
   core.terminal_view = core.terminal_view or TerminalView()
   panel.show(core.terminal_view)
 end
 
--- a new terminal tab: in the panel while it has the focus (also in what's
--- attached to its node: a search pane), or in_panel; else the editor's
+-- a new terminal tab, in the split with the focus: the panel's while it has it (also
+-- in what's attached to its node: a search pane), or in_panel; else the editor's.
+-- An empty panel shown (ctrl+j, which leaves the focus) gets it too: it lists alt+t.
 local function open_tab(options, in_panel)
   local tv = TerminalView(options)
   local node = core.root_view:get_active_node()
+  local region = panel.get_region()
+  if in_panel == nil and region and region:is_empty() then in_panel = true end
   if in_panel or (in_panel == nil and node.is_panel) then
     panel.show(tv)
   else
@@ -1496,18 +1516,6 @@ local function open_tab(options, in_panel)
 end
 
 command.add(nil, {
-  -- shows the panel's terminal and focuses it; hides it if it's the tab in front
-  ["terminal:toggle"] = function()
-    local tv = core.terminal_view
-    local node = tv and core.root_view.root_node:get_node_for_view(tv)
-    if node and node.active_view == tv then
-      local had_focus = core.active_view == tv
-      panel.remove(tv)
-      if had_focus then core.set_active_view(core.root_view:get_last_used_node().active_view) end
-    else
-      show_panel_terminal()
-    end
-  end,
   -- focuses the panel's terminal, showing it; from it, goes back
   ["terminal:swap-focus"] = function()
     if core.active_view == core.terminal_view and core.last_active_view then
@@ -1531,25 +1539,32 @@ command.add(nil, {
       execute(text)
     end
   end,
+  -- a new terminal tab with the default profile
   ["terminal:open-tab"] = function() open_tab() end,
   -- a new terminal tab with a profile picked from config.plugins.terminal.profiles
   ["terminal:open-tab-with-profile"] = function()
     -- the command view's node is the editor's, not the panel's: pick where first
     local node = core.root_view:get_active_node()
-    local in_panel = node.is_panel
+    local in_panel = node.is_panel or nil
+    local default = default_profile()
     core.command_view:enter("Open Terminal", {
       submit = function(text, item)
-        if item then open_tab({ profile = item.text }, in_panel) end
+        if item then open_tab({ profile = item.profile }, in_panel) end
       end,
       suggest = function(text)
         local items = {}
         for _, profile in ipairs(config.plugins.terminal.profiles or {}) do
           local score = system.fuzzy_match(profile.name, text)
           if score then
-            table.insert(items, { text = profile.name, info = profile.shell, score = score, order = #items })
+            local is_default = profile == default
+            table.insert(items, {
+              text = is_default and profile.name .. " (default)" or profile.name,
+              info = profile.shell, profile = profile.name, score = score,
+              order = is_default and -1 or #items,
+            })
           end
         end
-        -- in the configured order until something is typed
+        -- the default, then the configured order, until something is typed
         table.sort(items, function(a, b)
           if a.score ~= b.score and text ~= "" then return a.score > b.score end
           return a.order < b.order
@@ -1661,10 +1676,8 @@ core.status_view:add_item({
 -- add in the terminal metacommands not related to actually sending things to the temrinal first
 keymap.add({
   ["ctrl+1lclick"] = "terminal:open-link-at-mouse",
-  ["ctrl+shift+`"] = "terminal:open-tab",
-  ["ctrl+alt+shift+`"] = "terminal:open-tab-with-profile",
-  ["alt+t"]  = "terminal:swap-focus",
-  ["shift+alt+t"]  = "terminal:toggle"
+  ["alt+t"] = "terminal:open-tab",
+  ["shift+alt+t"] = "terminal:open-tab-with-profile",
 })
 local keys = {
   ["return"] = "terminal:return",
@@ -1899,7 +1912,7 @@ end
 -- ctrl+shift+<key> (terminal:doc:save, ...). Hide all but these from Do Command and
 -- menus.
 local listed = {
-  "toggle", "swap-focus", "open-tab", "open-tab-with-profile", "focus", "execute", "close-tab",
+  "swap-focus", "open-tab", "open-tab-with-profile", "focus", "execute", "close-tab",
   "copy", "paste", "clear", "scroll-up", "scroll-down", "scroll-to-top", "scroll-to-end",
 }
 for i, name in ipairs(listed) do listed["terminal:" .. name] = true end
@@ -1912,7 +1925,11 @@ end
 package.loaded["plugins.terminal.view"] = TerminalView
 
 return {
-  class = TerminalView
+  class = TerminalView,
+  -- for menus: a new terminal tab (options as TerminalView's), and the profile
+  -- terminals open with when none is given (nil: none applies)
+  open_tab = open_tab,
+  default_profile = default_profile,
 }
 
 
