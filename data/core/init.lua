@@ -938,6 +938,39 @@ function core.project_absolute_path(filename)
 end
 
 
+-- Runs the command line's --eval CODE and --run FILE (STARTUP_ACTIONS, from start.lua),
+-- in order, in a thread: after core.init, so plugins are loaded, the project is open and
+-- views exist, and the code can wait (coroutine.yield) as threads do. The code sees
+-- core, command, common, config, keymap and style without requiring them (other names
+-- are the globals). An error is logged, the log opened, and the actions after it run.
+local function run_startup_actions()
+  if #STARTUP_ACTIONS == 0 then return end
+  core.add_thread(function()
+    local env = setmetatable({
+      core = core, command = command, common = common, config = config,
+      keymap = keymap, style = require "core.style",
+    }, { __index = _G, __newindex = _G })
+    local failed = false
+    for _, action in ipairs(STARTUP_ACTIONS) do
+      local fn, err
+      if action.eval then
+        fn, err = load(action.eval, "=--eval", "t", env)
+      else
+        fn, err = loadfile(action.run, "t", env)
+      end
+      local ok = fn ~= nil
+      if ok then ok, err = pcall(fn) end
+      if not ok then
+        core.error("%s %s: %s", action.eval and "--eval" or "--run",
+          action.eval and string.format("%q", action.eval) or action.run, err)
+        failed = true
+      end
+    end
+    if failed then command.perform("core:open-log") end
+  end)
+end
+
+
 function core.init()
   command = require "core.command"
   keymap = require "core.keymap"
@@ -1138,6 +1171,7 @@ function core.init()
   end
 
   add_config_files_hooks()
+  run_startup_actions()
 end
 
 

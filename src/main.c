@@ -11,6 +11,11 @@
 #include <locale.h>
 
 #ifdef _WIN32
+  #include <direct.h>
+#else
+  #include <unistd.h>
+#endif
+#ifdef _WIN32
   #include <windows.h>
 #elif defined(__linux__)
   #include <unistd.h>
@@ -281,6 +286,15 @@ int main(int argc, char **argv) {
     exit(1);
   }
 
+  /* The working directory at startup, restored before a restart: core changes directory
+  ** to the project, and the restarted start.lua and core.init resolve the command line's
+  ** relative paths again (--userdir, --run, the project and files). */
+#ifdef _WIN32
+  wchar_t *startup_cwd = _wgetcwd(NULL, 0);
+#else
+  char *startup_cwd = getcwd(NULL, 0);
+#endif
+
   lua_State *L;
 init_lua:
   L = luaL_newstate();
@@ -391,6 +405,11 @@ init_lua:
   if (lua_toboolean(L, -1)) {
     lua_close(L);
     rencache_invalidate();
+#ifdef _WIN32
+    if (startup_cwd) _wchdir(startup_cwd);
+#else
+    if (startup_cwd && chdir(startup_cwd)) {}
+#endif
     goto init_lua;
   }
 

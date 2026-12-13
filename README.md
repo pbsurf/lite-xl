@@ -108,6 +108,15 @@ upstream's `release/v2.1.x`. Additions to the editor:
   and off, never installed; descriptions from the directory's `manifest.json`),
   and at the start installs `config.addons` ids found nowhere (upstream's) after
   asking once (`plugin-manager:install-config-addons` asks again).
+* **Lua from the command line:** `--eval CODE` and `--run FILE` (also
+  `--eval=CODE`, `--run=FILE`) run Lua once lite-xl has started (plugins loaded,
+  project open), in the order given, in a thread (so the code can wait), with
+  `core`, `command`, `common`, `config`, `keymap` and `style` at hand, e.g.
+  `lite-xl --eval "core.status_view:hide()" --run terminal.lua PROJECT`: one
+  shortcut's instance set up for one role, with the same user dir. A relative
+  `--run` path is from the working directory at startup. An error is logged and
+  opens the log; the rest still run. They run again on `core:restart`, not in
+  windows opened from this one (`core.open_new_window`).
 * **A setup for C/C++ and Python development** (`data/configs/dev/init.lua`):
   code intelligence (clangd, ty, ruff), build and debug (make/CMake, gdb),
   terminal tabs, git, Python cells and spell check, with VS Code-style tab keys

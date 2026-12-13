@@ -14,28 +14,43 @@ else
   local prefix = EXEDIR:match("^(.+)[/\\]bin$")
   DATADIR = prefix and (prefix .. PATHSEP .. 'share' .. PATHSEP .. 'lite-xl') or (EXEDIR .. PATHSEP .. 'data')
 end
--- --userdir DIR (or --userdir=DIR) sets the user dir, before all else; taken out of ARGS.
--- USERDIR_ARG is then that dir, for the new windows lite-xl opens (core.open_new_window).
+-- Options, taken out of ARGS (the rest are the project and files to open):
+-- --userdir DIR (or --userdir=DIR) sets the user dir, before all else. USERDIR_ARG is
+-- then that dir, for the new windows lite-xl opens (core.open_new_window).
+-- --eval CODE and --run FILE (or --eval=CODE, --run=FILE) run Lua once lite-xl has
+-- started (plugins loaded, project open), in the order given: STARTUP_ACTIONS, a list
+-- of { eval = code } and { run = absolute path }, which core.init runs.
+
+-- relative to the working directory at startup (absolute_path needs the path to exist; a
+-- user dir is created later, and lite-xl changes directory to the project by then)
+local function startup_absolute_path(path)
+  local abs = system.absolute_path(path)
+  if not abs then
+    local is_abs = path:match("^[/\\]") or path:match("^%a:[/\\]")
+    abs = is_abs and path or (system.absolute_path(".") .. PATHSEP .. path)
+  end
+  return abs
+end
+
+STARTUP_ACTIONS = {}
 local i = 2
 while ARGS[i] do
-  local dir = ARGS[i]:match("^%-%-userdir=(.+)$")
-  if dir then
+  local name, value = ARGS[i]:match("^%-%-(%a+)=(.+)$")
+  if name == "userdir" or name == "eval" or name == "run" then
     table.remove(ARGS, i)
-  elseif ARGS[i] == "--userdir" and ARGS[i + 1] then
-    dir = table.remove(ARGS, i + 1)
+  elseif (ARGS[i] == "--userdir" or ARGS[i] == "--eval" or ARGS[i] == "--run") and ARGS[i + 1] then
+    name, value = ARGS[i]:sub(3), table.remove(ARGS, i + 1)
     table.remove(ARGS, i)
   else
+    name = nil
     i = i + 1
   end
-  if dir then
-    -- relative to the working directory at startup (absolute_path needs it to exist; the
-    -- user dir is created later, and lite-xl changes directory to the project by then)
-    local abs = system.absolute_path(dir)
-    if not abs then
-      local is_abs = dir:match("^[/\\]") or dir:match("^%a:[/\\]")
-      abs = is_abs and dir or (system.absolute_path(".") .. PATHSEP .. dir)
-    end
-    USERDIR_ARG = (abs:gsub("[/\\]+$", ""))
+  if name == "userdir" then
+    USERDIR_ARG = (startup_absolute_path(value):gsub("[/\\]+$", ""))
+  elseif name == "eval" then
+    table.insert(STARTUP_ACTIONS, { eval = value })
+  elseif name == "run" then
+    table.insert(STARTUP_ACTIONS, { run = startup_absolute_path(value) })
   end
 end
 
