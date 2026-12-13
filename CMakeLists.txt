@@ -434,7 +434,8 @@ set_target_properties(libterminal PROPERTIES
 target_include_directories(libterminal PRIVATE resources/include)
 if(MSVC)
   # the entry point isn't marked for export; Windows has no forkpty, the plugin uses ConPTY
-  target_link_options(libterminal PRIVATE /EXPORT:luaopen_lite_xl_libterminal /DEBUG)
+  target_link_options(libterminal PRIVATE /EXPORT:luaopen_lite_xl_libterminal
+                      /DEBUG /OPT:REF /OPT:ICF)
   target_compile_definitions(libterminal PRIVATE _CRT_SECURE_NO_WARNINGS)
   target_compile_options(libterminal PRIVATE /utf-8)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -490,7 +491,7 @@ if(WIN32 AND MSVC)
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/addons/plugins/debug")
   target_compile_definitions(dbgeng_mi PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
   target_compile_options(dbgeng_mi PRIVATE /utf-8 /EHsc /W3)
-  target_link_options(dbgeng_mi PRIVATE /DEBUG)
+  target_link_options(dbgeng_mi PRIVATE /DEBUG /OPT:REF /OPT:ICF)
 endif()
 
 # spellcheck's hunspell module, with hunspell (C++) fetched and built statically into it.
@@ -527,7 +528,8 @@ if(LITE_SPELLCHECK)
   target_include_directories(hunspell_module PRIVATE resources/include)
   target_link_libraries(hunspell_module PRIVATE lite_hunspell)
   if(MSVC)
-    target_link_options(hunspell_module PRIVATE /EXPORT:luaopen_lite_xl_hunspell /DEBUG)
+    target_link_options(hunspell_module PRIVATE /EXPORT:luaopen_lite_xl_hunspell
+                       /DEBUG /OPT:REF /OPT:ICF)
     target_compile_definitions(hunspell_module PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_options(hunspell_module PRIVATE /utf-8)
   endif()
