@@ -96,7 +96,7 @@ local function query(root)
   if not entry or entry.loading then return end
   entry.loading = true
   core.add_thread(function()
-    local out = git.run(root, { "--no-optional-locks", "status", "--porcelain", "-z",
+    local out = git.run(root, { "status", "--porcelain", "-z",
                                 "--branch", "--ignored", "--", "." })
     entry.loading = false
     if out then

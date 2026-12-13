@@ -7,9 +7,14 @@ local config = require "core.config"
 local git = {}
 
 ---Options every command gets: output that's the same on every machine (paths
----unquoted, no colors, pager or external diff tools, default prefixes).
+---unquoted, no colors, pager or external diff tools, default prefixes), and no
+---optional locks: gitkit only reads, and the index.lock that diff and log take
+---to refresh the index (in each submodule too, checking it for changes) are
+---changes in .git, which gitfiles watches, so they set off its refresh, which
+---sets off gitkit's, and so on.
 local COMMON = {
   "-c", "core.quotePath=false", "-c", "color.ui=false", "--no-pager",
+  "--no-optional-locks",
 }
 
 ---The argument list for git with `args`, run in `dir`.
@@ -91,6 +96,11 @@ function git.run(dir, args, options)
   local code = proc:wait(process.WAIT_INFINITE)
   if code ~= 0 and not truncated then
     local msg = table.concat(err):gsub("%s+$", "")
+    -- Windows can't open the symlinks WSL1 makes on its drives without Developer Mode
+    if PLATFORM == "Windows" and msg:find('open%(".-"%): Invalid argument') then
+      msg = msg .. "\n(a symlink made in WSL without Developer Mode, which Windows can't read?"
+        .. " Turn Developer Mode on, then recreate it in WSL: rm it, git checkout -- it)"
+    end
     return nil, msg ~= "" and msg or ("git exited with " .. tostring(code))
   end
   return table.concat(out), nil, truncated
