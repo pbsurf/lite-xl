@@ -117,11 +117,10 @@ local function get_suggestions_rect(active_view)
     return 0, 0, 0, 0
   end
 
-  local x, y = active_view:get_line_screen_position(line)
-
+  -- the column's row: with line wrapping, not necessarily the line's first.
   -- This function causes tokenizer to fail if given line is greater than
   -- the amount of lines the document holds, so validation above is needed.
-  x = x + active_view:get_col_x_offset(line, col)
+  local x, y = active_view:get_line_screen_position(line, col)
 
   local padding_x = style.padding.x
   local padding_y = style.padding.y

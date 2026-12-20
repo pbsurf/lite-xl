@@ -1153,11 +1153,11 @@ function lsp.get_hovered_location(x, y)
     ---@type core.doc
     local doc = av.doc
     local line, col = av:resolve_screen_position(x, y)
-    local last_x = av:get_col_x_offset(line, #av.doc.lines[line])
-    local lx, ly = av:get_line_screen_position(line)
-    -- one character of slack: a diagnostic at the end of a line is marked there
+    -- past the text's end, on its last row with line wrapping: one character
+    -- of slack, as a diagnostic at the end of a line is marked there
+    local last_x, last_y = av:get_line_screen_position(line, #av.doc.lines[line])
     last_x = last_x + av:get_font():get_width("w")
-    if x > last_x + lx or y > ly + av:get_line_height() then return end
+    if y > last_y + av:get_line_height() or (y >= last_y and x > last_x) then return end
     return doc, line, col
   end
 end
