@@ -12,7 +12,7 @@ local translate = require "core.doc.translate"
 
 config.plugins.linewrapping = common.merge({
 	-- The type of wrapping to perform. Can be "letter" or "word".
-  mode = "letter",
+  mode = "word",
 	-- If nil, uses the DocView's size, otherwise, uses this exact width. Can be a function.
   width_override = nil,
 	-- Whether or not to draw a guide
@@ -31,7 +31,7 @@ config.plugins.linewrapping = common.merge({
       description = "The type of wrapping to perform.",
       path = "mode",
       type = "selection",
-      default = "letter",
+      default = "word",
       values = {
         {"Letters", "letter"},
         {"Words", "word"}
@@ -80,11 +80,22 @@ local function get_tokens(doc, line)
   return spew_tokens, doc, line
 end
 
+-- Whitespace a line may break after in "word" mode, as a set of characters (a
+-- lookup per character is cheaper than a pattern match): ASCII whitespace but the
+-- line's "\n", and Unicode's breaking spaces (not the no-break U+00A0, U+2007, U+202F).
+local break_spaces = { [" "] = true, ["\t"] = true, ["\v"] = true, ["\f"] = true, ["\r"] = true }
+for _, c in ipairs({ 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006,
+                     0x2008, 0x2009, 0x200A, 0x205F, 0x3000 }) do
+  break_spaces[utf8.char(c)] = true
+end
+
 -- Computes the breaks for a given line, width and mode. Returns a list of columns
 -- at which the line should be broken.
 function LineWrapping.compute_line_breaks(doc, default_font, line, width, mode)
-  local xoffset, last_i, i, last_space, last_width, begin_width = 0, 1, 1, nil, 0, 0
+  local xoffset, i, last_break, last_width, begin_width = 0, 1, nil, 0, 0
   local splits = { 1 }
+  local word = mode == "word"
+  local tokenized = config.plugins.linewrapping.require_tokenization
   for idx, type, text in get_tokens(doc, line) do
     local font = style.syntax_fonts[type] or default_font
     if idx == 1 or idx == math.huge and config.plugins.linewrapping.indent then
@@ -92,21 +103,32 @@ function LineWrapping.compute_line_breaks(doc, default_font, line, width, mode)
       if indent_end then begin_width = font:get_width(text:sub(1, indent_end)) end
     end
     local w = font:get_width(text)
-    if xoffset + w > width then
+    -- A token that fits is skipped whole, unless a later token may overflow and
+    -- this one holds a place to break (whitespace; [\225-\227] are lead bytes of
+    -- the Unicode spaces, among others). Untokenized, the line is one token.
+    if xoffset + w > width or word and tokenized and text:find("[ \t\v\f\r\225-\227]") then
       for char in common.utf8_chars(text) do
+        if char == "\n" then break end -- ends the line; not drawn, takes no room
         w = font:get_width(char)
         xoffset = xoffset + w
-        if xoffset > width then
-          if mode == "word" and last_space then
-            table.insert(splits, last_space + 1)
-            xoffset = w + begin_width + (xoffset - last_width)
+        local space = word and break_spaces[char]
+        if xoffset > width and space then
+          -- whitespace that overflows hangs at the row's end: break after it
+          table.insert(splits, i + #char)
+          xoffset = begin_width
+          last_break = nil
+        elseif xoffset > width then
+          if word and last_break then
+            -- the row restarts after the whitespace; what follows it moves along
+            table.insert(splits, last_break)
+            xoffset = begin_width + (xoffset - last_width)
           else
             table.insert(splits, i)
             xoffset = w + begin_width
           end
-          last_space = nil
-        elseif char == ' ' then
-          last_space = i
+          last_break = nil
+        elseif space then
+          last_break = i + #char
           last_width = xoffset
         end
         i = i + #char
