@@ -213,8 +213,14 @@ function DocView:draw_line_text(idx, x, y)
       )
   end
 
-  if not ws_cache[self.doc.highlighter][idx] then -- need to cache line
-    local cache = {}
+  -- x positions in the cache are those of the view that filled it; with line
+  -- wrapping they're within rows, which other views don't share: a view
+  -- without wrapping refills a line a wrapping one filled, and wrapping views
+  -- place the cached columns as they draw
+  local wrapped = self.wrapped_settings ~= nil
+  local line_cache = ws_cache[self.doc.highlighter][idx]
+  if not line_cache or (line_cache.wrapped and not wrapped) then -- need to cache line
+    local cache = { wrapped = wrapped }
 
     local tx
     local text = self.doc.lines[idx]
@@ -269,13 +275,19 @@ function DocView:draw_line_text(idx, x, y)
               cache[last_cache_idx + 2] = tx
               cache[last_cache_idx + 3] = font:get_width(sub)
               cache[last_cache_idx + 4] = color
-              last_cache_idx = last_cache_idx + 4
+              cache[last_cache_idx + 5] = i
+              cache[last_cache_idx + 6] = i + 1
+              cache[last_cache_idx + 7] = sub
+              last_cache_idx = last_cache_idx + 7
             end
           else
             cache[last_cache_idx + 1] = string.rep(sub, e - s + 1)
             cache[last_cache_idx + 2] = tx
             cache[last_cache_idx + 3] = font:get_width(cache[last_cache_idx + 1])
             cache[last_cache_idx + 4] = color
+            cache[last_cache_idx + 5] = s
+            cache[last_cache_idx + 6] = e + 1
+            cache[last_cache_idx + 7] = sub
           end
         end
         offset = e + 1
@@ -290,14 +302,31 @@ function DocView:draw_line_text(idx, x, y)
   x2 = x2 + x
   local ty = y + self:get_line_text_y_offset()
   local cache = ws_cache[self.doc.highlighter][idx]
-  for i=1,#cache,4 do
-    local tx = cache[i + 1] + x
-    local tw = cache[i + 2]
-    if tx <= x2 then
-      local sub = cache[i]
-      local color = cache[i + 3]
-      if tx + tw >= x1 then
-        tx = renderer.draw_text(font, sub, tx, ty, color)
+  if wrapped then
+    -- a run may be split over rows: as many of its characters on each as fit
+    -- in that row's part of it
+    local text = self.doc.lines[idx]
+    for i=1,#cache,7 do
+      local col1, col2, sub = cache[i + 4], cache[i + 5], cache[i + 6]
+      local char_w = self:get_font():get_width(text:sub(col1, col1))
+      for rx1, rx2, dy in self:each_range_row(idx, col1, col2) do
+        -- tabs are one entry each, their widths vary
+        local n = col2 - col1 == 1 and 1 or math.floor((rx2 - rx1) / char_w + 0.5)
+        if n > 0 then
+          renderer.draw_text(font, string.rep(sub, n), x + rx1, ty + dy, cache[i + 3])
+        end
+      end
+    end
+  else
+    for i=1,#cache,7 do
+      local tx = cache[i + 1] + x
+      local tw = cache[i + 2]
+      if tx <= x2 then
+        local sub = cache[i]
+        local color = cache[i + 3]
+        if tx + tw >= x1 then
+          tx = renderer.draw_text(font, sub, tx, ty, color)
+        end
       end
     end
   end
