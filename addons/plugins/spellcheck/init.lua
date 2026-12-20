@@ -284,9 +284,9 @@ function DocView:draw_line_text(line, x, y)
   local uy = y + line_height - (line_height - self:get_font():get_height()) / 2
   for _, w in ipairs(words) do
     if not typing[w[2] + 1] then
-      local x1 = self:get_col_x_offset(line, w[1])
-      local x2 = self:get_col_x_offset(line, w[2] + 1)
-      shapes.squiggle(x + x1, uy, x2 - x1, style.spellcheck)
+      for x1, x2, dy in self:each_range_row(line, w[1], w[2] + 1) do
+        shapes.squiggle(x + x1, uy + dy, x2 - x1, style.spellcheck)
+      end
     end
   end
   return lh
