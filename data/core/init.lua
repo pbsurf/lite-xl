@@ -2587,25 +2587,85 @@ end
 -- cancel_label; allow_many for the open dialogs; filters for the file dialogs,
 -- a list of { name = "Lua", pattern = "lua;luac" } (* for all).
 local last_dialog_id = 0
-local function open_dialog(fn, callback, options)
+
+-- On Linux and BSD, SDL's dialogs need xdg-desktop-portal or zenity; when neither works,
+-- yad (a GTK3 fork of zenity, one small package where zenity pulls in GTK4) is run
+-- instead, if it's installed.
+local function yad_dialog(kind, callback, options, sdl_error)
+  options = options or {}
+  local cmd = { "yad", "--file", "--separator=\n" }
+  if options.title then table.insert(cmd, "--title=" .. options.title) end
+  if kind == "folder" then table.insert(cmd, "--directory") end
+  if kind == "save" then
+    table.insert(cmd, "--save")
+    table.insert(cmd, "--confirm-overwrite")
+  elseif options.allow_many then
+    table.insert(cmd, "--multiple")
+  end
+  local location = options.default_location
+  if location then
+    -- a directory opens inside it only with a trailing separator
+    local info = system.get_file_info(location)
+    if info and info.type == "dir" and not location:find("/$") then location = location .. "/" end
+    table.insert(cmd, "--filename=" .. location)
+  end
+  if kind ~= "folder" then
+    for _, filter in ipairs(options.filters or {}) do
+      local globs = {}
+      for ext in (filter.pattern or "*"):gmatch("[^;]+") do
+        table.insert(globs, ext == "*" and "*" or "*." .. ext)
+      end
+      table.insert(cmd, "--file-filter=" .. (filter.name or "") .. " | " .. table.concat(globs, " "))
+    end
+  end
+  if options.accept_label or options.cancel_label then
+    -- buttons replace yad's defaults, so both are given
+    table.insert(cmd, "--button=" .. (options.cancel_label or "yad-cancel") .. ":1")
+    table.insert(cmd, "--button=" .. (options.accept_label or "yad-ok") .. ":0")
+  end
+  core.add_thread(function()
+    local code, out = require("core.process").run(cmd, { stderr = process.REDIRECT_DISCARD })
+    if code == nil then
+      -- no yad either: SDL's error says what it tried
+      callback("error", sdl_error)
+    elseif code == 0 then
+      local paths = {}
+      for path in out:gmatch("[^\n]+") do table.insert(paths, path) end
+      if #paths > 0 then callback("accept", paths) else callback("cancel") end
+    elseif code == 1 or code == 252 then -- Cancel, or Escape / closing the window
+      callback("cancel")
+    else
+      callback("error", string.format("yad exited with code %d", code))
+    end
+  end)
+end
+
+local function open_dialog(fn, kind, callback, options)
   last_dialog_id = last_dialog_id + 1
+  if PLATFORM ~= "Windows" and PLATFORM ~= "Mac OS X" then
+    local sdl_callback = callback
+    callback = function(status, result)
+      if status == "error" then yad_dialog(kind, sdl_callback, options, result)
+      else sdl_callback(status, result) end
+    end
+  end
   file_dialogs[last_dialog_id] = callback
   fn(last_dialog_id, options)
 end
 
 ---@param callback fun(status: "accept"|"cancel"|"error", result: string[]|string|nil)
 function core.open_file_dialog(callback, options)
-  open_dialog(system.open_file_dialog, callback, options)
+  open_dialog(system.open_file_dialog, "open", callback, options)
 end
 
 ---@param callback fun(status: "accept"|"cancel"|"error", result: string[]|string|nil)
 function core.open_directory_dialog(callback, options)
-  open_dialog(system.open_directory_dialog, callback, options)
+  open_dialog(system.open_directory_dialog, "folder", callback, options)
 end
 
 ---@param callback fun(status: "accept"|"cancel"|"error", result: string[]|string|nil)
 function core.save_file_dialog(callback, options)
-  open_dialog(system.save_file_dialog, callback, options)
+  open_dialog(system.save_file_dialog, "save", callback, options)
 end
 
 
