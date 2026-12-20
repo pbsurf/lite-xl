@@ -4,7 +4,7 @@
 -- * "Git: Log" lists the repository's commits (of the active file's
 --   repository, else the project's) in a bottom panel tab, uncommitted
 --   changes above them; "Git: File History" the active file's (following
---   renames), also from the treeview's context menu, where a folder's
+--   renames), also from the tab menu and the treeview's context menu, where a folder's
 --   "Git History" lists the commits that changed files in it. Stepping through them
 --   with the arrow keys shows each in a commit view, as `git show` would:
 --   message, stat, patch with colored lines and the old and new line numbers.
@@ -42,6 +42,7 @@ local panel = require "core.panel"
 local reusable = require "core.reusable"
 local DocView = require "core.docview"
 local ContextMenu = require "core.contextmenu"
+local RootView = require "core.rootview"
 
 config.plugins.gitkit = common.merge({
   -- the git command: a name looked up in PATH, or a path
@@ -111,10 +112,10 @@ function gitkit.show_log(path, history)
   end)
 end
 
--- the file the active view shows: a doc's, or one at a revision's (in its
--- working tree)
-local function active_file()
-  local view = core.active_view
+-- the file a view (default: the active one) shows: a doc's, or one at a
+-- revision's (in its working tree)
+local function active_file(view)
+  view = view or core.active_view
   if not (view and view:extends(DocView)) then return end
   local rev = view.doc.gitkit_revision
   if rev then return git.absolute_path(rev.root, rev.path) end
@@ -471,6 +472,18 @@ if tv_found then
     }
   end)
 end
+
+
+-- the tab menu: the history of the file a tab shows
+table.insert(RootView.tab_menu_items, ContextMenu.DIVIDER)
+table.insert(RootView.tab_menu_items, {
+  text = "Git History",
+  show = function(_, view) return active_file(view) ~= nil end,
+  command = function(_, view)
+    local file = active_file(view)
+    if file then gitkit.show_log(file, true) end
+  end,
+})
 
 
 require("plugins.gitkit.status").setup(gitkit)
