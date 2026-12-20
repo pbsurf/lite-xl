@@ -180,16 +180,25 @@ local function fileinfo_pass_filter(info, ignore_compiled)
 end
 
 
+---Whether `info` is a file over config.file_size_limit, left out of the project.
+---@param info system.fileinfo
+---@return boolean
+function dirwatch.too_large(info)
+  return info.type == "file" and info.size >= config.file_size_limit * 1e6
+end
+
+
 ---Whether a file or directory found scanning project directory `dir` (an entry
 ---of core.project_directories) belongs to the project: by default, unless
----config.ignore_files matches it. A directory left out isn't scanned further.
----Plugins may replace this (e.g. to ask git), calling it for the default.
+---config.ignore_files matches it or it's too large (dirwatch.too_large). A
+---directory left out isn't scanned further. Plugins may replace this (e.g. to
+---ask git, or to show everything), calling it for the default.
 ---@param dir table
 ---@param info system.fileinfo with `filename` relative to `dir.name`
 ---@param ignore_compiled table from dirwatch.compile_ignore_files()
 ---@return boolean
 function dirwatch.project_file_filter(dir, info, ignore_compiled)
-  return fileinfo_pass_filter(info, ignore_compiled)
+  return not dirwatch.too_large(info) and fileinfo_pass_filter(info, ignore_compiled)
 end
 
 
@@ -205,7 +214,6 @@ local function get_project_file_info(dir, root, file, ignore_compiled)
   -- info can be not nil but info.type may be nil if is neither a file neither
   -- a directory, for example for /dev/* entries on linux.
   if info and info.type then
-    if info.size >= config.file_size_limit * 1e6 then return end
     info.filename = file
     return dirwatch.project_file_filter(dir, info, ignore_compiled) and info
   end

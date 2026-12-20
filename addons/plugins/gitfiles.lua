@@ -280,7 +280,8 @@ function dirwatch.project_file_filter(dir, info, ignore_compiled)
     return project_file_filter(dir, info, ignore_compiled)
   end
   if common.basename(info.filename) == ".git" then return false end
-  return showing_all() or not repo.ignored[info.filename]
+  if showing_all() then return true end
+  return not dirwatch.too_large(info) and not repo.ignored[info.filename]
 end
 
 
