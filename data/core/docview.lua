@@ -548,9 +548,9 @@ function DocView:draw_underline(line, x, y, col1, col2)
   end
   local thickness = math.max(1, math.floor(SCALE + 0.5))
   local uy = y + self:get_line_text_y_offset() + self:get_font():get_height() - thickness
-  local x1 = x + self:get_col_x_offset(line, col1)
-  local x2 = x + self:get_col_x_offset(line, col2)
-  renderer.draw_rect(x1, uy, x2 - x1, thickness, color)
+  for x1, x2, dy in self:each_range_row(line, col1, col2) do
+    renderer.draw_rect(x + x1, uy + dy, x2 - x1, thickness, color)
+  end
 end
 
 
@@ -723,6 +723,25 @@ function DocView:get_line_marks(line)
 end
 
 
+---Iterates over the rows columns col1 to col2 (exclusive) of a line are drawn
+---on, for drawing under or around them: with line wrapping a range may span
+---several. Gives each row's part as x1 and x2, offsets from the line's x like
+---get_col_x_offset's, and dy, the row's offset from the line's y. Without line
+---wrapping a line is one row; an empty range (col1 >= col2) has none.
+---@param line integer
+---@param col1 integer
+---@param col2 integer
+---@return fun(): number?, number?, number? iterator x1, x2, dy
+function DocView:each_range_row(line, col1, col2)
+  local done = col1 >= col2
+  return function()
+    if done then return end
+    done = true
+    return self:get_col_x_offset(line, col1), self:get_col_x_offset(line, col2), 0
+  end
+end
+
+
 ---Fills the background of columns col1 to col2 (exclusive) of a line.
 ---@param line integer
 ---@param col1 integer
@@ -731,10 +750,16 @@ end
 ---@param y number the line's y, as passed to draw_line_body
 ---@param color renderer.color
 function DocView:draw_line_range(line, col1, col2, x, y, color)
-  local x1 = x + self:get_col_x_offset(line, col1)
-  local x2 = x + self:get_col_x_offset(line, col2)
-  if x1 ~= x2 then
-    renderer.draw_rect(x1, y, x2 - x1, self:get_line_height(), color)
+  local lh = self:get_line_height()
+  local first = true
+  for x1, x2, dy in self:each_range_row(line, col1, col2) do
+    -- rows after the first are filled from the line's start: a selection
+    -- continues through a wrapped line's indent
+    if not first then x1 = 0 end
+    first = false
+    if x1 ~= x2 then
+      renderer.draw_rect(x + x1, y + dy, x2 - x1, lh, color)
+    end
   end
 end
 

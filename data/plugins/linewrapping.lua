@@ -503,26 +503,29 @@ function DocView:draw_line_text(line, x, y)
   return lh * count
 end
 
--- a range may span several wrapped rows: fill its part of each
-local old_draw_line_range = DocView.draw_line_range
-function DocView:draw_line_range(line, col1, col2, x, y, color)
-  if not self.wrapped_settings then return old_draw_line_range(self, line, col1, col2, x, y, color) end
-  if col1 == col2 then return end
-  local lh = self:get_line_height()
-  local idx0 = get_line_idx_col_count(self, line)
-  local idx1 = get_line_idx_col_count(self, line, col1)
-  local idx2 = get_line_idx_col_count(self, line, col2)
-  local start = 0
-  for i = idx0, idx1 - 1 do start = start + get_idx_line_length(self, i, line) end
-  for i = idx1, idx2 do
-    local x1, x2 = x + (idx1 == i and self:get_col_x_offset(line, col1) or 0)
-    if idx2 == i then
-      x2 = x + self:get_col_x_offset(line, col2)
-    else
-      start = start + get_idx_line_length(self, i, line)
-      x2 = x + self:get_col_x_offset(line, start + 1, true)
+-- a range may span several wrapped rows: one part on each
+local old_each_range_row = DocView.each_range_row
+function DocView:each_range_row(line, col1, col2)
+  if not self.wrapped_settings then return old_each_range_row(self, line, col1, col2) end
+  local rows = {}
+  if col1 < col2 then
+    local lh = self:get_line_height()
+    local idx0 = get_line_idx_col_count(self, line)
+    local idx1 = get_line_idx_col_count(self, line, col1)
+    -- a range ending where a row starts ends on the row before
+    local idx2 = get_line_idx_col_count(self, line, col2, true)
+    for i = idx1, idx2 do
+      local x1 = self:get_col_x_offset(line, i == idx1 and col1 or select(2, get_idx_line_col(self, i)))
+      local x2 = i == idx2 and self:get_col_x_offset(line, col2, true)
+        or self:get_col_x_offset(line, select(2, get_idx_line_col(self, i + 1)), true)
+      table.insert(rows, { x1, x2, (i - idx0) * lh })
     end
-    renderer.draw_rect(x1, y + (i - idx0) * lh, x2 - x1, lh, color)
+  end
+  local n = 0
+  return function()
+    n = n + 1
+    local row = rows[n]
+    if row then return row[1], row[2], row[3] end
   end
 end
 
