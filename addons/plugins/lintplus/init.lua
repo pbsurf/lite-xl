@@ -498,8 +498,10 @@ local function get_message_group_color(messages)
   end
 end
 
-local function get_underline_y(dv, line)
-  local _, y = dv:get_line_screen_position(line)
+-- the underline's y on the row a column is drawn on (with line wrapping, not
+-- necessarily the line's first)
+local function get_underline_y(dv, line, col)
+  local _, y = dv:get_line_screen_position(line, col)
   local line_height = dv:get_line_height()
   local extra_space = line_height - dv:get_font():get_height()
   return y + line_height - extra_space / 2
@@ -514,22 +516,21 @@ local function draw_gutter_rail(dv, index, messages)
 
   local x = get_gutter_rail_x(dv, index)
   local rw = rail_width(dv)
-  local start_y = get_underline_y(dv, first_message.line)
-  local fin_y = get_underline_y(dv, last_message.line)
+  local start_y = get_underline_y(dv, first_message.line, first_message.column)
+  local fin_y = get_underline_y(dv, last_message.line, last_message.column)
 
   -- connect with lens
   local line_x = x + rw
   for i, message in ipairs(rail) do
     -- connect with lens
-    local lx, _ = dv:get_line_screen_position(message.line)
-    local ly = get_underline_y(dv, message.line)
     local line_messages = messages.lines[message.line]
     if line_messages ~= nil then
       local column = line_messages[1].column
-      local message_left = line_messages[1].message:sub(1, column - 1)
+      local ly = get_underline_y(dv, message.line, column)
+      local cx = dv:get_line_screen_position(message.line, column)
       local line_color = get_message_group_color(line_messages)
       local xoffset = (x + rw) % 2
-      local line_w = dv:get_font():get_width(message_left) - line_x + lx
+      local line_w = cx - line_x
       renderutil.draw_dotted_line(x + rw + xoffset, ly, line_w, 'x', line_color)
       -- draw curve
       ly = ly - rw * (i == 1 and 0 or 1) + (i ~= 1 and 1 or 0)
@@ -596,9 +597,17 @@ local function draw_squiggles(dv, idx, x, y, messages)
   for _, msg in ipairs(messages) do
     local col1 = math.min(msg.column, text_end)
     local col2 = math.min(msg.end_column or text_end, text_end)
-    local x1 = dv:get_col_x_offset(idx, col1)
-    local x2 = math.max(dv:get_col_x_offset(idx, col2), x1 + min_width)
-    shapes.squiggle(x + x1, y, x2 - x1, get_message_group_color({ msg }))
+    local color = get_message_group_color({ msg })
+    -- a part on each row the range is on, with line wrapping
+    local any = false
+    for x1, x2, dy in dv:each_range_row(idx, col1, col2) do
+      shapes.squiggle(x + x1, y + dy, math.max(x2 - x1, min_width), color)
+      any = true
+    end
+    if not any then -- an empty range: marked one character wide
+      local x1, _, dy = dv:each_range_row(idx, col1, col1 + 1)()
+      shapes.squiggle(x + x1, y + dy, min_width, color)
+    end
   end
 end
 
@@ -617,7 +626,8 @@ function DocView:draw_line_text(idx, x, y)
   local lp = self.doc.__lintplus
   if lp == nil then return line_height end
 
-  local yy = get_underline_y(self, idx)
+  -- the underline's y on the line's first row
+  local yy = y + self:get_line_height() - (self:get_line_height() - self:get_font():get_height()) / 2
   local file_messages = lint.messages[core.project_absolute_path(self.doc.filename)]
   if file_messages == nil then return line_height end
   local messages = file_messages.lines[idx]
@@ -628,9 +638,6 @@ function DocView:draw_line_text(idx, x, y)
   local font = self:get_font()
   local underline_color = get_message_group_color(messages)
   local line = self.doc.lines[idx]
-  local line_left = line:sub(1, underline_start - 1)
-  local line_right = line:sub(underline_start, -2)
-  local underline_x = font:get_width(line_left)
   local w = font:get_width('w')
 
   local highlighted = false
@@ -641,8 +648,12 @@ function DocView:draw_line_text(idx, x, y)
     end
   end
 
-  local msg_x = x + underline_x + font:get_width(line_right)
-  local text_y = y + self:get_line_text_y_offset()
+  -- messages follow the text, on its last row with line wrapping: the
+  -- newline's position
+  local end_x, _, end_dy = self:each_range_row(idx, #line, #line + 1)()
+  end_x = x + end_x
+  local msg_x = end_x
+  local text_y = y + end_dy + self:get_line_text_y_offset()
   local first_message = true
   for i, msg in ipairs(messages) do
     local inline = config.lint.inline_messages
@@ -661,8 +672,12 @@ function DocView:draw_line_text(idx, x, y)
   if config.lint.lens_style == "squiggle" then
     draw_squiggles(self, idx, x, yy, messages)
   else
-    local underline_width = msg_x - x - underline_x
-    draw_lens_underline(x + underline_x, yy, underline_width, underline_color)
+    -- under the rest of the text from the first message's column, a part on
+    -- each row, then under the messages
+    for x1, x2, dy in self:each_range_row(idx, underline_start, #line) do
+      draw_lens_underline(x + x1, yy + dy, x2 - x1, underline_color)
+    end
+    draw_lens_underline(end_x, yy + end_dy, msg_x - end_x, underline_color)
   end
   return line_height
 end
