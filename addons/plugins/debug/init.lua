@@ -559,7 +559,11 @@ function DocView:draw_line_body(line, x, y)
   local file, cur, innermost = current_location()
   if file == self.doc.abs_filename and line == cur then
     local x1 = self.position.x + self:get_gutter_width()
-    renderer.draw_rect(x1, y, self.size.x - (x1 - self.position.x), self:get_line_height(),
+    -- every row of the line, with line wrapping
+    local rows = 0
+    for _ in self:each_range_row(line, 1, #self.doc.lines[line] + 1) do rows = rows + 1 end
+    renderer.draw_rect(x1, y, self.size.x - (x1 - self.position.x),
+      self:get_line_height() * math.max(rows, 1),
       innermost and style.debug.current_line or style.debug.frame_line)
     self.debug_drawing_current = true
     local res = draw_line_body(self, line, x, y)

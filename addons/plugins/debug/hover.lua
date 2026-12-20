@@ -389,9 +389,7 @@ function hover.setup(debug_plugin, supports)
     local res = draw_line_body(self, line, x, y)
     local target = showing(self)
     if target and target.line == line then
-      local x1 = self:get_line_screen_position(line, target.col1)
-      local x2 = self:get_line_screen_position(line, target.col2)
-      renderer.draw_rect(x1, y, x2 - x1, self:get_line_height(), style.debug.hover)
+      self:draw_line_range(line, target.col1, target.col2, x, y, style.debug.hover)
     end
     return res
   end
