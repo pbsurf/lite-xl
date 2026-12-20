@@ -28,6 +28,13 @@ config.ignore_files = {
   "%.suo$",         "%.pdb$",       "%.idb$",        "%.class$", "%.psd$", "%.db$",
   "^desktop%.ini$", "^%.DS_Store$", "^%.directory$",
 }
+-- images, PDFs and archives, in either case (cameras write .JPG): Lua patterns
+-- have no case-insensitive mode, so each letter becomes a class ("[Pp]")
+for _, ext in ipairs({ "png", "jpe?g", "gif", "bmp", "ico", "webp", "tiff?", "heic", "pdf",
+                       "zip", "tar", "gz", "tgz", "bz2", "xz", "zst", "7z", "rar" }) do
+  table.insert(config.ignore_files,
+    "%." .. ext:gsub("%a", function(c) return "[" .. c:upper() .. c .. "]" end) .. "$")
+end
 config.symbol_pattern = "[%a_][%w_]*"
 config.non_word_chars = " \t\n/\\()\"':,.;<>~!@#$%^&*|+=[]{}`?-"
 config.undo_merge_timeout = 0.3
