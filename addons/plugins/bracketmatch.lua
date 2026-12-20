@@ -169,29 +169,36 @@ function DocView:update(...)
 end
 
 
-local function redraw_char(dv, x, y, line, col, bg_color, char_color)
-  local x1 = x + dv:get_col_x_offset(line, col)
-  local x2 = x + dv:get_col_x_offset(line, col + 1)
-  local lh = dv:get_line_height()
+-- a character's box, on the row it's drawn on: with line wrapping, not
+-- necessarily the line's first
+local function char_box(dv, x, y, line, col)
   local token = get_token_at(dv.doc, line, col)
+  local font = style.syntax_fonts[token] or dv:get_font()
+  local char = string.sub(dv.doc.lines[line], col, col)
+  local x1, x2, dy = dv:each_range_row(line, col, col + 1)()
+  return x + x1, x + x2, y + dy, token, font, char
+end
+
+
+local function redraw_char(dv, x, y, line, col, bg_color, char_color)
+  local x1, x2, cy, token, font, char = char_box(dv, x, y, line, col)
+  local lh = dv:get_line_height()
   if not char_color then
     char_color = style.syntax[token]
   end
-  local font = style.syntax_fonts[token] or dv:get_font()
-  local char = string.sub(dv.doc.lines[line], col, col)
 
   if not bg_color then
     -- redraw background
-    core.push_clip_rect(x1, y, x2 - x1, lh)
+    core.push_clip_rect(x1, cy, x2 - x1, lh)
     local dlt = DocView.draw_line_text
     DocView.draw_line_text = function() end
     dv:draw_line_body(line, x, y)
     DocView.draw_line_text = dlt
     core.pop_clip_rect()
   else
-    renderer.draw_rect(x1, y, x2 - x1, lh, bg_color)
+    renderer.draw_rect(x1, cy, x2 - x1, lh, bg_color)
   end
-  renderer.draw_text(font, char, x1, y + dv:get_line_text_y_offset(), char_color)
+  renderer.draw_text(font, char, x1, cy + dv:get_line_text_y_offset(), char_color)
 end
 
 
@@ -233,21 +240,20 @@ local function draw_decoration(dv, x, y, line, col, width)
   end
   if any_selected then
     return
-  elseif conf.style == "underline" then
-    local x1 = x + dv:get_col_x_offset(line, col)
-    local x2 = x + dv:get_col_x_offset(line, col + width)
-    local lh = dv:get_line_height()
-
-    renderer.draw_rect(x1, y + lh - h, x2 - x1, h, color)
-  elseif conf.style == "frame" then
-    local x1 = x + dv:get_col_x_offset(line, col)
-    local x2 = x + dv:get_col_x_offset(line, col + width)
-    local lh = dv:get_line_height()
-
-    renderer.draw_rect(x1, y + lh - h, x2 - x1, h, frame_color)
-    renderer.draw_rect(x1, y, x2 - x1, h, frame_color)
-    renderer.draw_rect(x1, y, h, lh, frame_color)
-    renderer.draw_rect(x2, y, h, lh, frame_color)
+  end
+  -- a box on each row: a pair of brackets may be split by a wrap
+  local lh = dv:get_line_height()
+  for x1, x2, dy in dv:each_range_row(line, col, col + width) do
+    x1, x2 = x + x1, x + x2
+    local by = y + dy
+    if conf.style == "underline" then
+      renderer.draw_rect(x1, by + lh - h, x2 - x1, h, color)
+    elseif conf.style == "frame" then
+      renderer.draw_rect(x1, by + lh - h, x2 - x1, h, frame_color)
+      renderer.draw_rect(x1, by, x2 - x1, h, frame_color)
+      renderer.draw_rect(x1, by, h, lh, frame_color)
+      renderer.draw_rect(x2, by, h, lh, frame_color)
+    end
   end
 end
 
