@@ -598,25 +598,23 @@ function DocView:update_ime_location()
   if not self.ime_status then return end
 
   local line1, col1, line2, col2 = self.doc:get_selection(true)
-  local x, y = self:get_line_screen_position(line1)
   local h = self:get_line_height()
-  local col = math.min(col1, col2)
 
-  local x1, x2 = 0, 0
-
+  local from, to = col1, line2 == line1 and col2 or #self.doc.lines[line1]
   if self.ime_selection.size > 0 then
     -- focus on a part of the text
-    local from = col + self.ime_selection.from
-    local to = from + self.ime_selection.size
-    x1 = self:get_col_x_offset(line1, from)
-    x2 = self:get_col_x_offset(line1, to)
-  else
-    -- focus the whole text
-    x1 = self:get_col_x_offset(line1, col1)
-    x2 = self:get_col_x_offset(line2, col2)
+    from = col1 + self.ime_selection.from
+    to = from + self.ime_selection.size
   end
 
-  ime.set_location(x + x1, y, x2 - x1, h)
+  -- its first row, with line wrapping: where the text starts
+  local x, y = self:get_line_screen_position(line1, from)
+  local w = 0
+  for x1, x2 in self:each_range_row(line1, from, to) do
+    w = x2 - x1
+    break
+  end
+  ime.set_location(x, y, w, h)
 end
 
 function DocView:update()
@@ -806,25 +804,23 @@ end
 
 function DocView:draw_ime_decoration(line1, col1, line2, col2)
   local x, y = self:get_line_screen_position(line1)
-  local line_size = math.max(1, SCALE)
   local lh = self:get_line_height()
+  -- the text being composed is on one line, maybe over several wrapped rows
+  local col = math.min(col1, col2)
+  local function underline(c1, c2, size, color)
+    for x1, x2, dy in self:each_range_row(line1, c1, c2) do
+      renderer.draw_rect(x + x1, y + dy + lh - size, x2 - x1, size, color)
+    end
+  end
 
   -- Draw IME underline
-  local x1 = self:get_col_x_offset(line1, col1)
-  local x2 = self:get_col_x_offset(line2, col2)
-  renderer.draw_rect(x + math.min(x1, x2), y + lh - line_size, math.abs(x1 - x2), line_size, style.text)
+  underline(col, math.max(col1, col2), math.max(1, SCALE), style.text)
 
   -- Draw IME selection
-  local col = math.min(col1, col2)
   local from = col + self.ime_selection.from
   local to = from + self.ime_selection.size
-  x1 = self:get_col_x_offset(line1, from)
-  if from ~= to then
-    x2 = self:get_col_x_offset(line1, to)
-    line_size = style.caret_width
-    renderer.draw_rect(x + math.min(x1, x2), y + lh - line_size, math.abs(x1 - x2), line_size, style.caret)
-  end
-  self:draw_caret(x + x1, y)
+  underline(from, to, style.caret_width, style.caret)
+  self:draw_caret(self:get_line_screen_position(line1, from))
 end
 
 
