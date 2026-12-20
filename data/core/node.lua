@@ -246,7 +246,9 @@ function Node:add_view(view, idx)
   if self.views[1] and self.views[1]:is(EmptyView) then
     table.remove(self.views)
   end
-  table.insert(self.views, idx or (#self.views + 1), view)
+  -- idx may count the EmptyView just removed (a tab dropped after its tab)
+  idx = math.min(idx or math.huge, #self.views + 1)
+  table.insert(self.views, idx, view)
   self:set_active_view(view)
 end
 
