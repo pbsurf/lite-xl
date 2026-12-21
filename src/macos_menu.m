@@ -245,6 +245,23 @@ static void fill_menu(lua_State *L, int idx, NSMenu *menu) {
   }
 }
 
+static void remove_menus(void) {
+  NSMenu *main_menu = [NSApp mainMenu];
+  for (NSMenuItem *old in top_items) [main_menu removeItem:old];
+  [top_items removeAllObjects];
+  [top_menus removeAllObjects];
+}
+
+/* Before main.c closes the Lua state (a restart, or quitting): main_L and refresh_ref
+** belong to it, and the process, with these statics, outlives it. A stale refresh_ref
+** unref'd in the next state would overwrite whatever that state holds in its slot of
+** the registry. The menus go too: their rows' ids and refresh are the closed state's. */
+void macos_reset_native_menu(void) { @autoreleasepool {
+  remove_menus();
+  main_L = NULL;
+  refresh_ref = LUA_NOREF;
+}}
+
 /* system.set_native_menu(titles, refresh): the menu bar's menus (replacing earlier
 ** ones), titled by the list `titles`, each filled by refresh(index) when it opens. */
 int macos_set_native_menu(lua_State *L) { @autoreleasepool {
@@ -258,13 +275,13 @@ int macos_set_native_menu(lua_State *L) { @autoreleasepool {
     top_items = [[NSMutableArray alloc] init];
     top_menus = [[NSMutableArray alloc] init];
   }
-  for (NSMenuItem *old in top_items) [main_menu removeItem:old];
-  [top_items removeAllObjects];
-  [top_menus removeAllObjects];
+  remove_menus();
 
   lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_MAINTHREAD);
-  main_L = lua_tothread(L, -1);
+  lua_State *current = lua_tothread(L, -1);
   lua_pop(L, 1);
+  if (current != main_L) refresh_ref = LUA_NOREF;   /* another state's: not ours to unref */
+  main_L = current;
   luaL_unref(L, LUA_REGISTRYINDEX, refresh_ref);
   lua_pushvalue(L, 2);
   refresh_ref = luaL_ref(L, LUA_REGISTRYINDEX);

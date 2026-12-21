@@ -88,6 +88,7 @@ static void init_window_icon(void) {
 
 #ifdef SDL_PLATFORM_APPLE
 void enable_momentum_scroll();
+void macos_reset_native_menu(void);
 #ifdef MACOS_USE_BUNDLE
 void set_macos_bundle_resources(lua_State *L);
 #endif
@@ -403,6 +404,9 @@ init_lua:
   }
   lua_pcall(L, 0, 1, 0);
   if (lua_toboolean(L, -1)) {
+#ifdef SDL_PLATFORM_APPLE
+    macos_reset_native_menu();
+#endif
     lua_close(L);
     rencache_invalidate();
 #ifdef _WIN32
@@ -416,6 +420,9 @@ init_lua:
   // This allows the window to be destroyed before lite-xl is done with
   // reaping child processes
   ren_free_window_resources(&window_renderer);
+#ifdef SDL_PLATFORM_APPLE
+  macos_reset_native_menu();
+#endif
   lua_close(L);
 
   return EXIT_SUCCESS;
