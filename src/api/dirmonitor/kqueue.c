@@ -24,6 +24,11 @@ void deinit_dirmonitor(struct dirmonitor_internal* monitor) {
 }
 
 
+void free_dirmonitor(struct dirmonitor_internal* monitor) {
+  SDL_free(monitor);
+}
+
+
 int get_changes_dirmonitor(struct dirmonitor_internal* monitor, char* buffer, int buffer_size) {
   struct timespec ts = { 0, 100 * 1000000 }; // 100 ms
 

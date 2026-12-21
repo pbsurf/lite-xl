@@ -17,7 +17,10 @@ struct dirmonitor {
 
 
 struct dirmonitor_internal* init_dirmonitor();
+// stops the monitor, waking dirmonitor_check_thread, which then ends
 void deinit_dirmonitor(struct dirmonitor_internal*);
+// frees it, once that thread has ended
+void free_dirmonitor(struct dirmonitor_internal*);
 int get_changes_dirmonitor(struct dirmonitor_internal*, char*, int);
 int translate_changes_dirmonitor(struct dirmonitor_internal*, char*, int, int (*)(int, const char*, void*), void*);
 int add_dirmonitor(struct dirmonitor_internal*, const char*);
@@ -95,7 +98,7 @@ static int f_dirmonitor_gc(lua_State* L) {
   deinit_dirmonitor(monitor->internal);
   SDL_UnlockMutex(monitor->mutex);
   SDL_WaitThread(monitor->thread, NULL);
-  SDL_free(monitor->internal);
+  free_dirmonitor(monitor->internal);
   SDL_DestroyMutex(monitor->mutex);
   return 0;
 }
