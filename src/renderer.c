@@ -405,6 +405,11 @@ static inline int is_whitespace(unsigned int codepoint) {
   return (codepoint >= 0x9 && codepoint <= 0xD) || (codepoint >= 0x2000 && codepoint <= 0x200A);
 }
 
+// codepoints that take no space and draw nothing: the byte order mark (U+FEFF)
+static inline int is_invisible(unsigned int codepoint) {
+  return codepoint == 0xFEFF;
+}
+
 static RenFont *font_group_get_glyph(RenFont **fonts, unsigned int codepoint, int subpixel_idx, SDL_Surface **surface, GlyphMetric **metric) {
   if (subpixel_idx < 0) subpixel_idx += SUBPIXEL_BITMAPS_CACHED;
   RenFont *font = NULL;
@@ -679,6 +684,7 @@ double ren_font_group_get_width(RenWindow *window_renderer, RenFont **fonts, con
   while (text < end) {
     unsigned int codepoint;
     text = utf8_to_codepoint(text, end, &codepoint);
+    if (is_invisible(codepoint)) continue;
     GlyphMetric *metric = NULL;
     font_group_get_glyph(fonts, codepoint, 0, NULL, &metric);
     width += FONT_GET_XADVANCE(fonts[0], codepoint, metric);
@@ -786,14 +792,21 @@ double ren_draw_text(RenSurface *rs, RenFont **fonts, const char *text, size_t l
     unsigned int codepoint, r, g, b;
     text = utf8_to_codepoint(text, end,  &codepoint);
     SDL_Surface *font_surface = NULL; GlyphMetric *metric = NULL;
-    RenFont* font = font_group_get_glyph(fonts, codepoint, (int)(fmod(pen_x, 1.0) * SUBPIXEL_BITMAPS_CACHED), &font_surface, &metric);
+    // an invisible codepoint has no glyph and no advance, but still ends an underline run
+    static GlyphMetric no_metric;
+    const bool invisible = is_invisible(codepoint);
+    RenFont* font = invisible ? (last ? last : fonts[0])
+      : font_group_get_glyph(fonts, codepoint, (int)(fmod(pen_x, 1.0) * SUBPIXEL_BITMAPS_CACHED), &font_surface, &metric);
+    if (invisible) metric = &no_metric;
     if (!metric)
       break;
     int start_x = floor(pen_x) + metric->bitmap_left;
     int end_x = metric->x1 + start_x; // x0 is assumed to be 0
     int glyph_end = metric->x1, glyph_start = 0;
-    if (!font_surface && !is_whitespace(codepoint))
-      ren_draw_rect(rs, (RenRect){ start_x + 1, y, font->space_advance - 1, ren_font_group_get_height(fonts) }, color);
+    if (!font_surface && !is_whitespace(codepoint) && !invisible)
+      // start_x, y and space_advance are in surface pixels; ren_draw_rect takes window coordinates
+      ren_draw_rect(rs, (RenRect){ (start_x + 1) / surface_scale, y / surface_scale,
+                                   (font->space_advance - 1) / surface_scale, ren_font_group_get_height(fonts) }, color);
     if (!is_whitespace(codepoint) && font_surface && color.a > 0 && end_x >= clip.x && start_x < clip_end_x) {
       uint8_t* source_pixels = font_surface->pixels;
       for (int line = metric->y0; line < metric->y1; ++line) {
@@ -849,7 +862,7 @@ double ren_draw_text(RenSurface *rs, RenFont **fonts, const char *text, size_t l
       }
     }
 
-    float adv = FONT_GET_XADVANCE(fonts[0], codepoint, metric);
+    float adv = invisible ? 0 : FONT_GET_XADVANCE(fonts[0], codepoint, metric);
 
     if(!last) last = font;
     else if(font != last || text == end) {
